@@ -220,6 +220,27 @@ The pod spec is the same in both modes. When the flag changes, the operator dele
 of the other kind before it creates the new one. A cluster without the `Sandbox` kind gets
 `Ready=False`, reason `WorkloadKindMissing`.
 
+### A workload that someone changed
+
+The operator owns the whole workload. A person or a tool with the permission to edit a
+StatefulSet or a Sandbox can change it directly, for example add an environment variable that
+changes which certificates Box trusts. The operator does two things:
+
+- **It puts the workload back.** `status.workloadGeneration` holds the generation of the workload
+  after the last write of the operator. When the live generation is different, or the hash
+  annotation is different, the operator replaces the full spec with the spec that it builds from
+  the Box. Kubernetes does not let a StatefulSet change its selector, service name or volume claim
+  templates, so the operator keeps those three fields.
+- **It does not report Ready for a pod that it did not ask for.** Before the operator reads the
+  policy digest, it compares the running pod with the pod that it builds: the box container and
+  the init containers (image, command, environment, mounts, security context), the sources of the
+  operator's volumes, other containers that mount those volumes, the host namespaces, the service
+  account token setting and ephemeral containers. A difference gives `Ready=False`, reason
+  `PodChanged`, phase `Degraded`, and the message names each difference.
+
+The comparison ignores what an admission webhook can add outside these fields, such as a sidecar
+that mounts none of the operator's volumes.
+
 ## The report
 
 The box writes one record for each decision of its policy, about 4 KB each, so the control

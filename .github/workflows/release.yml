@@ -1,0 +1,125 @@
+name: Release
+
+# A tag v1.2.3 publishes version 1.2.3: both images for amd64 and arm64, the Helm chart and a
+# GitHub release with install.yaml.
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+
+permissions: {}
+
+env:
+  REGISTRY: ghcr.io
+  OPERATOR_IMAGE: ghcr.io/${{ github.repository_owner }}/strands-box-operator
+  RUNTIME_IMAGE: ghcr.io/${{ github.repository_owner }}/strands-box-runtime
+  CHART_REPOSITORY: oci://ghcr.io/${{ github.repository_owner }}/charts
+
+jobs:
+  images:
+    name: Build ${{ matrix.arch }}
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    # Box Core is a Rust build from source.
+    timeout-minutes: 90
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Log in to the registry
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: echo "$TOKEN" | docker login "$REGISTRY" --username "$ACTOR" --password-stdin
+
+      - name: Build and push the images of this architecture
+        env:
+          ARCH: ${{ matrix.arch }}
+          SOURCE: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          labels="--label org.opencontainers.image.source=$SOURCE --label org.opencontainers.image.version=$version --label org.opencontainers.image.revision=$GITHUB_SHA --label org.opencontainers.image.licenses=Apache-2.0"
+          docker buildx create --use
+          docker buildx build --platform "linux/$ARCH" --provenance=false $labels \
+            --tag "$OPERATOR_IMAGE:$version-$ARCH" --push .
+          docker buildx build --platform "linux/$ARCH" --provenance=false $labels \
+            --file Dockerfile.runtime --tag "$RUNTIME_IMAGE:$version-$ARCH" --push .
+
+  release:
+    name: Publish the version
+    needs: images
+    permissions:
+      contents: write
+      packages: write
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Log in to the registry
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          echo "$TOKEN" | docker login "$REGISTRY" --username "$ACTOR" --password-stdin
+          echo "$TOKEN" | helm registry login "$REGISTRY" --username "$ACTOR" --password-stdin
+
+      - name: Join the two architectures under one tag
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          for image in "$OPERATOR_IMAGE" "$RUNTIME_IMAGE"; do
+            docker buildx imagetools create --tag "$image:$version" "$image:$version-amd64" "$image:$version-arm64"
+          done
+
+      - name: Package the chart and install.yaml with the images of this version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          digest="$(docker buildx imagetools inspect "$RUNTIME_IMAGE:$version" --format '{{.Manifest.Digest}}')"
+          # The operator copies the runtime into every agent pod, so the chart pins it by digest.
+          runtime="$RUNTIME_IMAGE:$version@$digest"
+          yq -i "
+            .manager.image.repository = \"$OPERATOR_IMAGE\" |
+            .manager.image.tag = \"$version\" |
+            (.manager.env[] | select(.name == \"BOX_RUNTIME_IMAGE\")).value = \"$runtime\"
+          " dist/chart/values.yaml
+          helm lint dist/chart
+          helm package dist/chart --version "$version" --app-version "$version"
+          sed -e "s|image: controller:latest|image: $OPERATOR_IMAGE:$version|" \
+              -e "s|value: box-runtime:latest|value: $runtime|" dist/install.yaml > install.yaml
+          ! grep -n "controller:latest\|box-runtime:latest" install.yaml
+
+      - name: Push the chart
+        run: helm push "box-operator-${GITHUB_REF_NAME#v}.tgz" "$CHART_REPOSITORY"
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          cat > notes.md <<NOTES
+          Install with Helm:
+
+              helm install box-operator $CHART_REPOSITORY/box-operator --version $version \\
+                --namespace box-operator-system --create-namespace
+
+          Or with kubectl: \`kubectl apply --server-side -f install.yaml\` (the file is below).
+
+          Images, for linux/amd64 and linux/arm64:
+
+          - \`$OPERATOR_IMAGE:$version\`
+          - \`$RUNTIME_IMAGE:$version\`
+          NOTES
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
+            --notes-file notes.md --generate-notes install.yaml "box-operator-$version.tgz"

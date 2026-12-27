@@ -431,6 +431,12 @@ spec:
                 - name
                 type: object
                 x-kubernetes-map-type: atomic
+              workloadGeneration:
+                description: |-
+                  workloadGeneration is the generation of the workload after the last write of the operator.
+                  Another generation means that someone else changed the workload, and the operator writes it again.
+                format: int64
+                type: integer
             type: object
         required:
         - spec
@@ -1467,6 +1473,7 @@ rules:
   - get
   - list
   - patch
+  - update
   - watch
 - apiGroups:
   - apps

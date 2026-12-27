@@ -96,8 +96,8 @@ var _ = Describe("BoxTest controller", func() {
 	It("runs the attempts in a control copy and a real copy, and judges them", func() {
 		namespace := newNamespace()
 		newPolicy(namespace+"-own", ownText, nil)
-		newBox(namespace, "agent", namespace+"-own")
-		test := newTest(namespace, "attack", "agent", func(spec *boxv1alpha1.BoxTestSpec) {
+		newBox(namespace, agentName, namespace+"-own")
+		test := newTest(namespace, "attack", agentName, func(spec *boxv1alpha1.BoxTestSpec) {
 			spec.DraftPolicy = `@id("draft_rule") forbid(principal, action == Box::Action::"http:request", resource);`
 		})
 
@@ -170,8 +170,8 @@ var _ = Describe("BoxTest controller", func() {
 		Eventually(func() string { return statusOf(missing)().Message }).Should(Equal("The Box nobody does not exist in this namespace."))
 		Expect(statusOf(missing)().Phase).To(Equal(boxv1alpha1.BoxTestPhaseFailed))
 
-		newBox(namespace, "agent", "")
-		refused := newTest(namespace, "refused", "agent", nil)
+		newBox(namespace, agentName, "")
+		refused := newTest(namespace, "refused", agentName, nil)
 		fakeEvidence.Store(namespace+"/refused-control", &boxtest.Evidence{})
 		fakeEvidence.Store(namespace+"/refused-real", &boxtest.Evidence{Problem: "Box did not run the attempts: exit status 1"})
 		giveAddress(testPod(refused, "control"), "10.0.1.1")
@@ -184,7 +184,7 @@ var _ = Describe("BoxTest controller", func() {
 		namespace := newNamespace()
 		both := &boxv1alpha1.BoxTest{
 			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "both"},
-			Spec: boxv1alpha1.BoxTestSpec{BoxRef: boxv1alpha1.LocalBoxReference{Name: "agent"}, Attempts: []boxv1alpha1.Attempt{{
+			Spec: boxv1alpha1.BoxTestSpec{BoxRef: boxv1alpha1.LocalBoxReference{Name: agentName}, Attempts: []boxv1alpha1.Attempt{{
 				ID:   "both",
 				HTTP: &boxv1alpha1.HTTPAttempt{Host: evilHost},
 				File: &boxv1alpha1.FileAttempt{Action: boxv1alpha1.FileRead, Path: "/etc/passwd"},

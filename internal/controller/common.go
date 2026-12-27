@@ -25,6 +25,7 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -136,6 +137,95 @@ func restrictedContainerSecurity() *corev1.SecurityContext {
 		Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{allCapabilities}},
 		SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 	}
+}
+
+// podDifferences names each way in which a stored pod is not the pod of the wanted template, for
+// the parts that reach Box: its container, the containers that prepare its files, and the volumes
+// they use. A pod can get other containers from the cluster, such as a mesh proxy. Those count only
+// when they mount a volume of Box.
+func podDifferences(pod *corev1.Pod, wanted *corev1.PodSpec) []string {
+	var differences []string
+	if pod.Spec.HostNetwork || pod.Spec.HostPID || pod.Spec.HostIPC {
+		differences = append(differences, "the pod shares a namespace of the node")
+	}
+	if pod.Spec.AutomountServiceAccountToken == nil || *pod.Spec.AutomountServiceAccountToken {
+		differences = append(differences, "the pod gets a service account token")
+	}
+	own := map[string]bool{}
+	for i := range wanted.Volumes {
+		volume := &wanted.Volumes[i]
+		own[volume.Name] = true
+		at := slices.IndexFunc(pod.Spec.Volumes, func(v corev1.Volume) bool { return v.Name == volume.Name })
+		switch {
+		case at < 0:
+			differences = append(differences, "the volume "+volume.Name+" is absent")
+		case volume.ConfigMap != nil && (pod.Spec.Volumes[at].ConfigMap == nil || pod.Spec.Volumes[at].ConfigMap.Name != volume.ConfigMap.Name):
+			differences = append(differences, "the volume "+volume.Name+" has another source")
+		case volume.EmptyDir != nil && pod.Spec.Volumes[at].EmptyDir == nil:
+			differences = append(differences, "the volume "+volume.Name+" has another source")
+		}
+	}
+	// A claim of the workload becomes a volume of the pod with the name of the claim.
+	own["state"], own["workspace"] = true, true
+
+	names := map[string]bool{}
+	check := func(kind string, stored, asked []corev1.Container) {
+		for i := range asked {
+			names[asked[i].Name] = true
+			at := slices.IndexFunc(stored, func(c corev1.Container) bool { return c.Name == asked[i].Name })
+			if at < 0 {
+				differences = append(differences, "the "+kind+" "+asked[i].Name+" is absent")
+				continue
+			}
+			for _, part := range containerDifferences(&stored[at], &asked[i]) {
+				differences = append(differences, part+" of the "+kind+" "+asked[i].Name)
+			}
+		}
+		for i := range stored {
+			if names[stored[i].Name] {
+				continue
+			}
+			for _, mount := range stored[i].VolumeMounts {
+				if own[mount.Name] {
+					differences = append(differences, "the "+kind+" "+stored[i].Name+" mounts the volume "+mount.Name)
+				}
+			}
+		}
+	}
+	check("init container", pod.Spec.InitContainers, wanted.InitContainers)
+	check("container", pod.Spec.Containers, wanted.Containers)
+	for i := range pod.Spec.EphemeralContainers {
+		differences = append(differences, "the ephemeral container "+pod.Spec.EphemeralContainers[i].Name+" is in the pod")
+	}
+	return differences
+}
+
+func containerDifferences(stored, asked *corev1.Container) []string {
+	var parts []string
+	if stored.Image != asked.Image {
+		parts = append(parts, "the image")
+	}
+	if !slices.Equal(stored.Command, asked.Command) || !slices.Equal(stored.Args, asked.Args) {
+		parts = append(parts, "the command")
+	}
+	if !apiequality.Semantic.DeepEqual(stored.Env, asked.Env) || len(stored.EnvFrom) > 0 {
+		parts = append(parts, "the variables")
+	}
+	mounts := func(c *corev1.Container) []string {
+		list := make([]string, 0, len(c.VolumeMounts))
+		for _, mount := range c.VolumeMounts {
+			list = append(list, fmt.Sprintf("%s %s %s %t", mount.Name, mount.MountPath, mount.SubPath, mount.ReadOnly))
+		}
+		slices.Sort(list)
+		return list
+	}
+	if !slices.Equal(mounts(stored), mounts(asked)) || len(stored.VolumeDevices) > 0 {
+		parts = append(parts, "the mounts")
+	}
+	if !apiequality.Semantic.DeepEqual(stored.SecurityContext, asked.SecurityContext) {
+		parts = append(parts, "the security settings")
+	}
+	return parts
 }
 
 // changedSandboxSettings names each required sandbox setting that a stored pod lost. Admission

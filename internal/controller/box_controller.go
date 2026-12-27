@@ -87,7 +87,7 @@ type BoxReconciler struct {
 // +kubebuilder:rbac:groups=strands.example.com,resources=boxpolicies/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=strands.example.com,resources=boxreports,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=apps,resources=statefulsets,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=agents.x-k8s.io,resources=sandboxes,verbs=get;list;watch;create;patch;delete
+// +kubebuilder:rbac:groups=agents.x-k8s.io,resources=sandboxes,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=pods,verbs=get;list;watch;patch
 
@@ -186,6 +186,14 @@ func (r *BoxReconciler) reconcile(ctx context.Context, box *boxv1alpha1.Box) (ct
 	} else {
 		r.setCondition(box, boxv1alpha1.BoxConditionSandboxSettingsPreserved, metav1.ConditionTrue, boxv1alpha1.BoxReasonPreserved,
 			"The pod keeps the settings that Box needs.")
+	}
+
+	wanted := r.buildWorkload(box, configHash).template.Spec
+	if differences := podDifferences(pod, &wanted); len(differences) > 0 {
+		box.Status.Phase = boxv1alpha1.BoxPhaseDegraded
+		r.setCondition(box, boxv1alpha1.BoxConditionReady, metav1.ConditionFalse, boxv1alpha1.BoxReasonPodChanged,
+			"The pod is not the pod that the operator asked for: "+strings.Join(differences, ", ")+".")
+		return ctrl.Result{RequeueAfter: requeueSoon}, nil
 	}
 
 	// A Sandbox carries the annotation in its pod template, and its controller copies it to the pod.
@@ -543,16 +551,41 @@ func (r *BoxReconciler) applyStatefulSet(ctx context.Context, box *boxv1alpha1.B
 	existing := &appsv1.StatefulSet{}
 	err = r.Get(ctx, client.ObjectKeyFromObject(desired), existing)
 	if apierrors.IsNotFound(err) {
-		return r.Create(ctx, desired)
+		return r.created(ctx, box, desired)
 	}
-	if err != nil || existing.Annotations[specHashAnnotation] == hash {
+	if err != nil || r.asWritten(box, existing, hash) {
 		return err
 	}
-	patch := client.MergeFrom(existing.DeepCopy())
 	metav1.SetMetaDataAnnotation(&existing.ObjectMeta, specHashAnnotation, hash)
-	existing.Spec.Replicas = desired.Spec.Replicas
-	existing.Spec.Template = desired.Spec.Template
-	return r.Patch(ctx, existing, patch)
+	// The cluster refuses a change of these three fields, and it stored them with its defaults.
+	spec := desired.Spec
+	spec.Selector, spec.ServiceName, spec.VolumeClaimTemplates = existing.Spec.Selector, existing.Spec.ServiceName, existing.Spec.VolumeClaimTemplates
+	existing.Spec = spec
+	return r.replaced(ctx, box, existing)
+}
+
+// asWritten is true when the workload is what the operator wrote last. The hash annotation alone
+// does not show it: who edits the workload leaves the annotation as it is. The generation changes
+// with every change of the spec, and the Box status that holds it needs another permission.
+func (r *BoxReconciler) asWritten(box *boxv1alpha1.Box, existing client.Object, hash string) bool {
+	return existing.GetAnnotations()[specHashAnnotation] == hash && existing.GetGeneration() == box.Status.WorkloadGeneration
+}
+
+func (r *BoxReconciler) created(ctx context.Context, box *boxv1alpha1.Box, desired client.Object) error {
+	if err := r.Create(ctx, desired); err != nil {
+		return err
+	}
+	box.Status.WorkloadGeneration = desired.GetGeneration()
+	return nil
+}
+
+// replaced writes the whole object, so a field that someone added to the pod template does not stay.
+func (r *BoxReconciler) replaced(ctx context.Context, box *boxv1alpha1.Box, existing client.Object) error {
+	if err := r.Update(ctx, existing); err != nil {
+		return err
+	}
+	box.Status.WorkloadGeneration = existing.GetGeneration()
+	return nil
 }
 
 func (r *BoxReconciler) applySandbox(ctx context.Context, box *boxv1alpha1.Box, w workload) error {
@@ -604,22 +637,19 @@ func (r *BoxReconciler) applySandbox(ctx context.Context, box *boxv1alpha1.Box, 
 	existing.SetGroupVersionKind(SandboxGVK)
 	err = r.Get(ctx, client.ObjectKeyFromObject(desired), existing)
 	if apierrors.IsNotFound(err) {
-		return r.Create(ctx, desired)
+		return r.created(ctx, box, desired)
 	}
-	if err != nil || existing.GetAnnotations()[specHashAnnotation] == hash {
+	if err != nil || r.asWritten(box, existing, hash) {
 		return err
 	}
-	patch := client.MergeFrom(existing.DeepCopy())
 	annotations := existing.GetAnnotations()
+	if annotations == nil {
+		annotations = map[string]string{}
+	}
 	annotations[specHashAnnotation] = hash
 	existing.SetAnnotations(annotations)
-	if err := unstructured.SetNestedField(existing.Object, mode, "spec", "operatingMode"); err != nil {
-		return err
-	}
-	if err := unstructured.SetNestedMap(existing.Object, template, "spec", "podTemplate"); err != nil {
-		return err
-	}
-	return r.Patch(ctx, existing, patch)
+	existing.Object["spec"] = spec
+	return r.replaced(ctx, box, existing)
 }
 
 func toAny(in map[string]string) map[string]any {

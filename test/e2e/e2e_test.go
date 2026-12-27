@@ -143,7 +143,7 @@ func acceptance(mode, workloadKind string) {
 		page, err := kubectl("get", "--raw",
 			"/api/v1/namespaces/"+releaseNamespace+"/services/http:"+releaseName+"-gateway:80/proxy/")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(page).To(ContainSubstring("Strands Box gateway"))
+		Expect(page).To(ContainSubstring("<title>Strands Box</title>"))
 	})
 
 	It("runs an agent that reaches both sites under its own policy", func() {
@@ -219,6 +219,25 @@ func acceptance(mode, workloadKind string) {
 		Eventually(reportPolicies, rollout, poll).Should(Equal(ownPolicy + "=" + ownDigest))
 		Expect(pod(".metadata.uid")).To(Equal(podUID))
 		Expect(pod(".status.containerStatuses[0].restartCount")).To(Equal("0"))
+	})
+
+	It("puts back a workload that someone changed", func() {
+		templatePath := "/spec/template"
+		if workloadKind == "Sandbox" {
+			templatePath = "/spec/podTemplate"
+		}
+		variables := func() string {
+			return get(strings.ToLower(workloadKind), boxName, "{"+strings.ReplaceAll(templatePath, "/", ".")+".spec.containers[0].env[*].name}")
+		}
+		before := variables()
+		_, err := kubectl("-n", testNamespace, "patch", strings.ToLower(workloadKind), boxName, "--type=json", "-p",
+			`[{"op":"add","path":"`+templatePath+`/spec/containers/0/env/-","value":{"name":"SSL_CERT_FILE","value":"/tmp/other.pem"}}]`)
+		Expect(err).NotTo(HaveOccurred())
+		Eventually(variables, rollout, poll).Should(Equal(before))
+		Eventually(func(g Gomega) {
+			g.Expect(pod(".spec.containers[0].env[*].name")).To(Equal(before))
+			g.Expect(condition("box", boxName, "Ready")).To(Equal("True"))
+		}, rollout, poll).Should(Succeed())
 	})
 
 	It("removes the report and every object of a deleted Box", func() {

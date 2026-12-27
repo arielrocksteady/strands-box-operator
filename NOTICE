@@ -1,0 +1,9 @@
+Strands Box operator
+
+This product builds and runs Strands Box (https://github.com/strands-agents/box),
+which has the Apache License 2.0. The runtime image holds programs that are built
+from the Strands Box source.
+
+The fake sites, their certificate, the network check and the result rules in
+internal/boxtest are a port of the attack copy of Strands Fleet, which has the
+Apache License 2.0.

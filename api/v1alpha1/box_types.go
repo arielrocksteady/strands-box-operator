@@ -52,6 +52,8 @@ const (
 	BoxReasonPreserved = "Preserved"
 	// BoxReasonChangedByCluster means admission changed or removed a required sandbox setting.
 	BoxReasonChangedByCluster = "ChangedByCluster"
+	// BoxReasonPodChanged means the running pod is not the pod that the operator asked for.
+	BoxReasonPodChanged = "PodChanged"
 )
 
 // BoxPhase is a one-word summary of the Box for lists. The conditions hold the detail.
@@ -178,6 +180,10 @@ type BoxStatus struct {
 	// workload is the object that runs the pod: a StatefulSet or a Sandbox.
 	// +optional
 	Workload *corev1.TypedLocalObjectReference `json:"workload,omitempty"`
+	// workloadGeneration is the generation of the workload after the last write of the operator.
+	// Another generation means that someone else changed the workload, and the operator writes it again.
+	// +optional
+	WorkloadGeneration int64 `json:"workloadGeneration,omitempty"`
 	// desiredDigest is the SHA-256 of the policy file the operator wrote for the agent.
 	// +optional
 	DesiredDigest string `json:"desiredDigest,omitempty"`

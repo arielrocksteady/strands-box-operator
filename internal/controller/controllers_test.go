@@ -43,6 +43,8 @@ import (
 const (
 	agentCommand = "/usr/bin/agent"
 	agentImage   = "example.com/agent:1"
+	agentName    = "agent"
+	trustEnv     = "SSL_CERT_FILE"
 	enforced     = "enforce"
 	ownText      = "permit(principal, action, resource);\n"
 	guardText    = `@id("native_00000000_connect") forbid(principal, action == Box::Action::"net:connect", resource);`
@@ -181,7 +183,7 @@ var _ = Describe("Box controller", func() {
 		newPolicy("guard-b-"+namespace, guardText+" // b", inNamespaces(namespace))
 		newPolicy("guard-a-"+namespace, guardText+" // a", inNamespaces(namespace))
 		newPolicy("guard-other-"+namespace, guardText+" // other", inNamespaces("another-namespace"))
-		box := newBox(namespace, "agent", "own-"+namespace)
+		box := newBox(namespace, agentName, "own-"+namespace)
 
 		renamed := strings.Replace(guardText, `@id("`, `@id("guard_b_`+strings.ReplaceAll(namespace, "-", "_")+`__`, 1)
 		Eventually(policyFileOf(box)).Should(Equal(ownText + "\n" + guardText + " // a\n" + renamed + " // b"))
@@ -312,7 +314,7 @@ var _ = Describe("Box controller", func() {
 	It("changes the policy of a running agent without a new pod and reports what the box loaded", func() {
 		namespace := newNamespace()
 		own := newPolicy("own-"+namespace, ownText, nil)
-		box := newBox(namespace, "agent", own.Name)
+		box := newBox(namespace, agentName, own.Name)
 		first := boxconfig.Digest(ownText)
 		pod := startPod(box)
 		template := statefulSetOf(box).Spec.Template.DeepCopy()
@@ -328,7 +330,7 @@ var _ = Describe("Box controller", func() {
 		Eventually(func(g Gomega) {
 			report, err := reportOf(box)()
 			g.Expect(err).NotTo(HaveOccurred())
-			g.Expect(report.Spec.Box).To(Equal(boxv1alpha1.BoxReference{Namespace: namespace, Name: "agent"}))
+			g.Expect(report.Spec.Box).To(Equal(boxv1alpha1.BoxReference{Namespace: namespace, Name: agentName}))
 			g.Expect(report.Spec.LoadedDigest).To(Equal(first))
 			g.Expect(report.Spec.Policies).To(Equal([]boxv1alpha1.LoadedPolicy{{Name: own.Name, Digest: first}}))
 			g.Expect(report.Spec.Checked).To(HaveLen(3))
@@ -383,7 +385,7 @@ var _ = Describe("Box controller", func() {
 
 	It("reports a box that only logs as unsafe", func() {
 		namespace := newNamespace()
-		box := newBox(namespace, "agent", "")
+		box := newBox(namespace, agentName, "")
 		pod := startPod(box)
 		boxSays(pod, records.Run{Digest: boxconfig.Digest(""), Enforcement: "log_only"})
 		Eventually(func(g Gomega) {
@@ -395,7 +397,7 @@ var _ = Describe("Box controller", func() {
 
 	It("stops a suspended Box and deletes its report", func() {
 		namespace := newNamespace()
-		box := newBox(namespace, "agent", "")
+		box := newBox(namespace, agentName, "")
 		pod := startPod(box)
 		boxSays(pod, records.Run{Digest: boxconfig.Digest(""), Enforcement: enforced})
 		Eventually(func() error { _, err := reportOf(box)(); return err }).Should(Succeed())
@@ -414,6 +416,50 @@ var _ = Describe("Box controller", func() {
 			return apierrors.IsNotFound(err)
 		}).Should(BeTrue())
 		Eventually(conditionOf(box, boxv1alpha1.BoxConditionReady)).Should(Equal("False/Suspended"))
+	})
+
+	It("puts back a workload that someone changed, and is not ready on a pod it did not ask for", func() {
+		namespace := newNamespace()
+		box := newBox(namespace, agentName, "")
+		statefulSet := statefulSetOf(box)
+		hash := statefulSet.Annotations[specHashAnnotation]
+
+		statefulSet.Spec.Template.Spec.Containers[0].Env = append(statefulSet.Spec.Template.Spec.Containers[0].Env,
+			corev1.EnvVar{Name: trustEnv, Value: "/tmp/other.pem"})
+		statefulSet.Spec.Template.Spec.AutomountServiceAccountToken = new(true)
+		statefulSet.Spec.MinReadySeconds = 30
+		Expect(k8sClient.Update(ctx, statefulSet)).To(Succeed())
+		Expect(statefulSet.Annotations[specHashAnnotation]).To(Equal(hash))
+
+		Eventually(func(g Gomega) {
+			current := statefulSetOf(box)
+			g.Expect(current.Spec.Template.Spec.Containers[0].Env).To(HaveLen(2))
+			g.Expect(current.Spec.Template.Spec.AutomountServiceAccountToken).To(HaveValue(BeFalse()))
+			g.Expect(current.Spec.MinReadySeconds).To(BeZero())
+			stored := &boxv1alpha1.Box{}
+			g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(box), stored)).To(Succeed())
+			g.Expect(stored.Status.WorkloadGeneration).To(Equal(current.Generation))
+		}).Should(Succeed())
+
+		restored := statefulSetOf(box)
+		template := restored.Spec.Template
+		for _, claim := range restored.Spec.VolumeClaimTemplates {
+			template.Spec.Volumes = append(template.Spec.Volumes, corev1.Volume{Name: claim.Name,
+				VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
+		}
+		template.Spec.Containers[0].Env = append(template.Spec.Containers[0].Env, corev1.EnvVar{Name: trustEnv, Value: "/tmp/other.pem"})
+		pod := &corev1.Pod{
+			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "agent-0", Labels: template.Labels, Annotations: template.Annotations},
+			Spec:       template.Spec,
+		}
+		Expect(k8sClient.Create(ctx, pod)).To(Succeed())
+		pod.Status = corev1.PodStatus{Phase: corev1.PodRunning, PodIP: "10.0.0.9",
+			Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}}
+		Expect(k8sClient.Status().Update(ctx, pod)).To(Succeed())
+		boxSays(pod, records.Run{PolicyInstalled: true, WorkloadStarted: true, Enforcement: enforced,
+			Digest: boxconfig.Digest(policyFileOf(box)())})
+
+		Eventually(conditionOf(box, boxv1alpha1.BoxConditionReady)).Should(Equal("False/PodChanged"))
 	})
 
 	It("refuses a grant on the trusted state and still serves the next Box", func() {
