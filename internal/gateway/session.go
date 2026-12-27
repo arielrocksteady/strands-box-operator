@@ -32,6 +32,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	boxv1alpha1 "github.com/strands-agents/box/operator/api/v1alpha1"
+	boxv1alpha2 "github.com/strands-agents/box/operator/api/v1alpha2"
 )
 
 // Session is the cluster as one caller sees it: every call carries the caller's own token.
@@ -49,7 +50,7 @@ type Factory func(token string) (Session, error)
 // Scheme holds the kinds the gateway reads and writes.
 func Scheme() *runtime.Scheme {
 	scheme := runtime.NewScheme()
-	for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, boxv1alpha1.AddToScheme} {
+	for _, add := range []func(*runtime.Scheme) error{corev1.AddToScheme, boxv1alpha1.AddToScheme, boxv1alpha2.AddToScheme} {
 		if err := add(scheme); err != nil {
 			panic(err)
 		}
@@ -75,7 +76,7 @@ func NewFactory(base *rest.Config) Factory {
 		mapper.Add(kind, meta.RESTScopeNamespace)
 	}
 	for _, kind := range []schema.GroupVersionKind{
-		boxv1alpha1.GroupVersion.WithKind("BoxPolicy"),
+		boxv1alpha2.GroupVersion.WithKind("BoxPolicy"),
 		boxv1alpha1.GroupVersion.WithKind("BoxReport"),
 		corev1.SchemeGroupVersion.WithKind("Namespace"),
 	} {

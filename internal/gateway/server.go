@@ -40,6 +40,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	boxv1alpha1 "github.com/strands-agents/box/operator/api/v1alpha1"
+	boxv1alpha2 "github.com/strands-agents/box/operator/api/v1alpha2"
 	"github.com/strands-agents/box/operator/internal/boxconfig"
 	"github.com/strands-agents/box/operator/internal/controller"
 )
@@ -68,8 +69,8 @@ var (
 		list:   func() client.ObjectList { return &boxv1alpha1.BoxList{} },
 	}
 	policies = resource{
-		object: func() client.Object { return &boxv1alpha1.BoxPolicy{} },
-		list:   func() client.ObjectList { return &boxv1alpha1.BoxPolicyList{} },
+		object: func() client.Object { return &boxv1alpha2.BoxPolicy{} },
+		list:   func() client.ObjectList { return &boxv1alpha2.BoxPolicyList{} },
 	}
 	reports = resource{
 		object: func() client.Object { return &boxv1alpha1.BoxReport{} },

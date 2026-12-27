@@ -43,6 +43,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
 
 	boxv1alpha1 "github.com/strands-agents/box/operator/api/v1alpha1"
+	boxv1alpha2 "github.com/strands-agents/box/operator/api/v1alpha2"
 	"github.com/strands-agents/box/operator/internal/boxconfig"
 	"github.com/strands-agents/box/operator/internal/controller"
 	// +kubebuilder:scaffold:imports
@@ -57,6 +58,7 @@ func init() {
 	utilruntime.Must(clientgoscheme.AddToScheme(scheme))
 
 	utilruntime.Must(boxv1alpha1.AddToScheme(scheme))
+	utilruntime.Must(boxv1alpha2.AddToScheme(scheme))
 	// +kubebuilder:scaffold:scheme
 }
 
@@ -232,15 +234,24 @@ func main() {
 		os.Exit(1)
 	}
 
-	if err := (&controller.BoxReconciler{
+	boxes := &controller.BoxReconciler{
 		Client:       mgr.GetClient(),
 		Scheme:       mgr.GetScheme(),
 		RuntimeImage: runtimeImage,
 		WorkloadMode: workloadMode,
 		AppArmor:     appArmor,
 		Telemetry:    telemetry,
-	}).SetupWithManager(mgr); err != nil {
+	}
+	if err := boxes.SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "box")
+		os.Exit(1)
+	}
+	if err := (&controller.BoxTestReconciler{
+		Client: mgr.GetClient(),
+		Scheme: mgr.GetScheme(),
+		Boxes:  boxes,
+	}).SetupWithManager(mgr); err != nil {
+		setupLog.Error(err, "Failed to create controller", "controller", "boxtest")
 		os.Exit(1)
 	}
 	if err := (&controller.BoxPolicyReconciler{

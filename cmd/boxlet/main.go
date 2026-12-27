@@ -18,19 +18,24 @@ limitations under the License.
 //
 //	boxlet install <dir>   copy the launcher, the Box helpers and boxlet into a shared volume
 //	boxlet passwd          write a passwd file that names the user of the pod
+//	boxlet test-addresses  add the addresses of the fake sites of a test pod to its loopback interface
+//	boxlet test-run        run the launcher of a test pod between its fake sites, then serve the evidence
+//	boxlet attempts <json> make the attempts of a BoxTest, as the agent
 package main
 
 import (
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
 
 	"github.com/strands-agents/box/operator/internal/boxlet"
+	"github.com/strands-agents/box/operator/internal/boxtest"
 )
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: boxlet install|passwd")
+		fmt.Fprintln(os.Stderr, "usage: boxlet install|passwd|test-addresses|test-run|attempts")
 		os.Exit(2)
 	}
 	switch os.Args[1] {
@@ -49,6 +54,27 @@ func main() {
 		home := fs.String("home", "", "the home of that user")
 		_ = fs.Parse(os.Args[2:])
 		exit(boxlet.Passwd(*source, *out, *uid, *gid, *home))
+	case "test-addresses":
+		exit(boxtest.AddAddresses(os.Args[2:]))
+	case "test-run":
+		fs := flag.NewFlagSet("test-run", flag.ExitOnError)
+		plan := fs.String("plan", "", "the plan file of the test")
+		records := fs.String("records", "", "the records file of Box")
+		listen := fs.String("listen", "", "the address to serve the evidence on")
+		_ = fs.Parse(os.Args[2:])
+		if fs.NArg() == 0 {
+			fmt.Fprintln(os.Stderr,
+				"usage: boxlet test-run --plan <file> --records <file> --listen <addr:port> -- <launcher> [args]")
+			os.Exit(2)
+		}
+		exit(boxtest.Run(*plan, *records, *listen, fs.Args()))
+	case "attempts":
+		var acts []boxtest.Act
+		if len(os.Args) != 3 || json.Unmarshal([]byte(os.Args[2]), &acts) != nil {
+			fmt.Fprintln(os.Stderr, "usage: boxlet attempts <json>")
+			os.Exit(2)
+		}
+		boxtest.Attempt(acts, os.Stdout)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %q\n", os.Args[1])
 		os.Exit(2)

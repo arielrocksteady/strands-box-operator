@@ -13,6 +13,7 @@ const state = {
   policies: [],
   reports: [],
   namespaces: [],
+  all: localStorage.getItem("all-namespaces") === "1",
   errors: {},
   timer: null,
 };
@@ -44,7 +45,7 @@ spec:
       - /usr/bin/sleep
       - /usr/bin/coreutils
 `,
-  policies: `apiVersion: strands.example.com/v1alpha1
+  policies: `apiVersion: strands.example.com/v1alpha2
 kind: BoxPolicy
 metadata:
   name: my-policy
@@ -67,15 +68,15 @@ const KINDS = {
     title: "Policies",
     one: "policy",
     empty: "No policy exists in this cluster.",
-    hint: "A policy applies to the agents that name it. An agent names one policy.",
+    hint: "A policy applies to the agents that name it. An agent can name more than one policy.",
   },
   reports: { title: "Reports", one: "report", empty: "No Box has reported the policy it loaded." },
 };
 
 const COLUMNS = {
-  boxes: ["Name", "Phase", "Own policy", "Guards", "Policy loaded", "Age"],
+  boxes: ["Name", "Phase", "Policies", "Guards", "Policy loaded", "Age"],
   policies: ["Name", "What it does", "Accepted", "Agents here", "Age"],
-  guards: ["Name", "What it does", "Namespaces", "Accepted", "Agents here", "Age"],
+  guards: ["Name", "What it does", "Reaches", "Accepted", "Agents here", "Age"],
   templates: ["Name", "What it does", "Type", "Source"],
   reports: ["Box", "Loaded digest", "Policies", "Unsafe", "Observed"],
 };
@@ -122,14 +123,33 @@ function pathOf(kind, name) {
   return kind === "boxes" ? scoped("/boxes" + item) : "/" + kind + item;
 }
 
-const ownPolicy = (box) => (box.spec.policyRef || {}).name || "";
-const isGuard = (policy) => Boolean(policy.spec.namespaceSelector);
+const ALL = "*";
+// The Boxes list can show every namespace. Every other page, and each action on one Box, uses
+// state.namespace, which a click on a row of that list sets.
+const showsAll = () => state.all && state.tab === "boxes";
+const isSelected = (item) => Boolean(item.metadata) && item.metadata.name === state.selected &&
+  (!showsAll() || !item.metadata.namespace || item.metadata.namespace === state.namespace);
+
+// The policies a Box names: policyRef first, then policyRefs, each name once.
+const ownPolicies = (box) => [...new Set([
+  ...(box.spec.policyRef ? [box.spec.policyRef.name] : []),
+  ...(box.spec.policyRefs || []).map((ref) => ref.name),
+])];
+const usesPolicy = (box, name) => ownPolicies(box).includes(name);
+// A guard reaches agents with no choice of theirs: by namespace, or by a list of agents (boxes).
+const forBoxes = (policy) => Array.isArray(policy.spec.boxes);
+const isGuard = (policy) => Boolean(policy.spec.namespaceSelector) || forBoxes(policy);
 const reportOf = (box) => state.reports.find((r) => r.metadata.name === box.metadata.namespace + "." + box.metadata.name);
 const isStale = (report) => Date.now() - new Date(report.spec.observedAt).getTime() > STALE_MS;
 
 // What a guard reaches, in words. The operator matches the selector on the namespace name only.
 function reach(policy) {
   const selector = policy.spec.namespaceSelector;
+  if (forBoxes(policy)) {
+    return policy.spec.boxes.length
+      ? "agents: " + policy.spec.boxes.map((box) => box.namespace + "/" + box.name).join(", ")
+      : "no agent: the list of agents is empty";
+  }
   if (!selector) return "the Boxes that name it";
   const parts = Object.entries(selector.matchLabels || {}).map(([key, value]) =>
     key === NAMESPACE_LABEL ? "namespace " + value : key + "=" + value);
@@ -204,10 +224,34 @@ async function signIn() {
 
 function setNamespace(value) {
   dropDraft();
-  state.namespace = value.trim() || "default";
-  localStorage.setItem("namespace", state.namespace);
+  state.all = value === ALL;
+  localStorage.setItem("all-namespaces", state.all ? "1" : "0");
+  if (!state.all) {
+    state.namespace = value.trim() || "default";
+    localStorage.setItem("namespace", state.namespace);
+  }
   state.selected = null;
+  showScope();
   refresh();
+}
+
+function showScope() {
+  const control = $("namespace");
+  if (control && control.tagName === "SELECT") {
+    control.options[0].disabled = state.tab !== "boxes";
+    control.value = showsAll() ? ALL : state.namespace;
+  }
+  $("scope-hint").textContent = showsAll() ? "The list shows the agents of all namespaces." : SCOPE_HINTS[state.tab];
+}
+
+function openBox(box) {
+  const same = isSelected(box);
+  if (!same && !keepsDraft()) return;
+  state.namespace = box.metadata.namespace;
+  localStorage.setItem("namespace", state.namespace);
+  state.selected = box.metadata.name;
+  renderList();
+  renderDetail();
 }
 
 async function loadNamespaces() {
@@ -217,6 +261,7 @@ async function loadNamespaces() {
     state.namespaces = [...names];
     if (!names.includes(state.namespace)) names.unshift(state.namespace);
     control = el("select", { id: "namespace", onchange: (e) => setNamespace(e.target.value) },
+      el("option", { value: ALL }, "All namespaces"),
       names.map((name) => el("option", { value: name, selected: name === state.namespace ? "" : null }, name)));
   } catch {
     // The token cannot list namespaces: the person types the one they can use.
@@ -238,7 +283,7 @@ function selectTab(tab) {
   $("list-title").textContent = KINDS[tab].title;
   $("list-hint").textContent = KINDS[tab].hint || "";
   $("list-hint").hidden = !KINDS[tab].hint;
-  $("scope-hint").textContent = SCOPE_HINTS[tab];
+  showScope();
   $("new").textContent = "New " + KINDS[tab].one;
   $("new").hidden = tab === "reports";
   $("list-body").replaceChildren();
@@ -248,11 +293,12 @@ function selectTab(tab) {
 function boxRow(box) {
   const status = box.status || {};
   const report = reportOf(box);
-  const guards = report ? report.spec.policies.filter((p) => p.name !== ownPolicy(box)).length : "";
+  const guards = report ? report.spec.policies.filter((p) => !usesPolicy(box, p.name)).length : "";
   return [
     box.metadata.name,
+    showsAll() ? box.metadata.namespace : null,
     phaseBadge(status.phase),
-    ownPolicy(box) || "none",
+    ownPolicies(box).join(", ") || "none",
     String(guards),
     conditionBadge(box, "PolicyLoaded"),
     age(box.metadata.creationTimestamp),
@@ -260,7 +306,7 @@ function boxRow(box) {
 }
 
 function policyRow(policy) {
-  const users = state.boxes.filter((box) => ownPolicy(box) === policy.metadata.name).length;
+  const users = state.boxes.filter((box) => usesPolicy(box, policy.metadata.name)).length;
   return [
     policy.metadata.name,
     describe(policy),
@@ -271,8 +317,7 @@ function policyRow(policy) {
 }
 
 function guardRow(policy) {
-  const reached = state.boxes.filter((box) =>
-    guardSelects(policy, box.metadata.namespace) && !isExempt(policy, box)).length;
+  const reached = state.boxes.filter((box) => guardReaches(policy, box) && !isExempt(policy, box)).length;
   return [
     policy.metadata.name,
     describe(policy),
@@ -311,10 +356,10 @@ function fillTable(head, body, columns, items, row, open) {
     const choose = () => (open ? open(item) : select(name));
     return el("tr", {
       tabindex: "0",
-      "aria-selected": !open && state.selected === name ? "true" : "false",
+      "aria-selected": isSelected(item) ? "true" : "false",
       onclick: choose,
       onkeydown: (event) => { if (event.key === "Enter") choose(); },
-    }, row(item).map((cell) => el("td", { class: "wrap" }, cell)));
+    }, row(item).filter((cell) => cell !== null).map((cell) => el("td", { class: "wrap" }, cell)));
   }));
 }
 
@@ -328,9 +373,10 @@ const templateRow = (template) => [
 function renderList() {
   const onPolicies = state.tab === "policies";
   const items = onPolicies ? state.policies.filter((policy) => !isGuard(policy)) : state[state.tab];
-  fillTable("list-head", "list-body", COLUMNS[state.tab], items, ROWS[state.tab]);
+  const columns = showsAll() ? COLUMNS.boxes.toSpliced(1, 0, "Namespace") : COLUMNS[state.tab];
+  fillTable("list-head", "list-body", columns, items, ROWS[state.tab], showsAll() ? openBox : undefined);
   $("list-empty").hidden = items.length > 0;
-  $("list-empty").textContent = KINDS[state.tab].empty;
+  $("list-empty").textContent = showsAll() ? "No Box exists in this cluster." : KINDS[state.tab].empty;
   $("guards").hidden = !onPolicies;
   if (onPolicies) {
     const guards = state.policies.filter(isGuard);
@@ -345,8 +391,10 @@ async function refresh() {
   if (!state.token || $("editor").open || $("form").open) return;
   const tab = state.tab;
   const kinds = ["boxes", "policies", "reports"];
-  const answers = await Promise.allSettled(kinds.map((kind) => api("GET", pathOf(kind))));
-  if (!state.token || tab !== state.tab) return;
+  const all = showsAll();
+  const answers = await Promise.allSettled(kinds.map((kind) =>
+    api("GET", kind === "boxes" && all ? "/boxes" : pathOf(kind))));
+  if (!state.token || tab !== state.tab || all !== showsAll()) return;
   kinds.forEach((kind, index) => {
     const answer = answers[index];
     state[kind] = answer.status === "fulfilled" ? answer.value.items || [] : [];
@@ -479,7 +527,7 @@ async function boxDetail(box) {
 
 async function policyDetail(policy) {
   const name = policy.metadata.name;
-  const users = state.boxes.filter((box) => ownPolicy(box) === name).map((box) => box.metadata.name);
+  const users = state.boxes.filter((box) => usesPolicy(box, name)).map((box) => box.metadata.name);
   const exempt = (policy.spec.exemptBoxes || []).map((box) => box.namespace + "/" + box.name);
   return [
     el("div", { class: "bar" }, el("h2", {}, name), conditionBadge(policy, "Accepted"), el("span", { class: "grow" }),
@@ -518,19 +566,20 @@ const DETAILS = { boxes: boxDetail, policies: policyDetail, reports: reportDetai
 async function renderDetail() {
   const name = state.selected;
   const tab = state.tab;
-  const object = name && state[tab].find((item) => item.metadata.name === name);
+  const namespace = state.namespace;
+  const object = name && state[tab].find(isSelected);
   if (!object) {
     $("detail").hidden = true;
     return;
   }
   const content = await DETAILS[tab](object);
-  if (state.selected !== name || state.tab !== tab) return;
+  if (state.selected !== name || state.tab !== tab || state.namespace !== namespace) return;
   // A redraw would take away the box that a person types in or the list that is open.
   const active = document.activeElement;
   if (!$("detail").hidden && active && $("detail").contains(active) &&
       ["INPUT", "SELECT", "TEXTAREA"].includes(active.tagName) && active.type !== "checkbox" &&
-      $("detail").dataset.shows === tab + "/" + name) return;
-  $("detail").dataset.shows = tab + "/" + name;
+      $("detail").dataset.shows === tab + "/" + namespace + "/" + name) return;
+  $("detail").dataset.shows = tab + "/" + namespace + "/" + name;
   const before = $("detail").querySelector("pre");
   const scroll = before ? before.scrollTop : 0;
   $("detail").replaceChildren(...content.flat(Infinity).filter(Boolean));

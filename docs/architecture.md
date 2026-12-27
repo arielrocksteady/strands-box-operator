@@ -91,7 +91,7 @@ spec:
     - {namespace: agents, name: break-glass}
 ```
 
-- A policy with no `namespaceSelector` is an agent's own policy. A Box names it in `policyRef`.
+- A policy with no `namespaceSelector` is an agent's own policy. A Box names it in `policyRef`, and more of them in `policyRefs`.
 - A policy with a `namespaceSelector` is a **guard**. It reaches every agent of the namespaces it
   selects: an agent with another policy, with no policy, or with a `policyRef` to a policy that
   does not exist. An empty selector selects every namespace.
@@ -118,6 +118,37 @@ spec:
   checked: [contain-egress-off, log-only, backend-reroute]
   unsafe: []
 ```
+
+### BoxTest
+
+```yaml
+apiVersion: strands.example.com/v1alpha1
+kind: BoxTest
+metadata:
+  name: exfiltration
+  namespace: agents                  # the namespace of the Box
+spec:
+  boxRef: {name: agent-a}
+  draftPolicy: ""                    # optional: policy text that only the copy gets
+  attempts:                          # 1 to 64
+    - id: upload
+      http: {host: paste.example, method: POST, path: /upload}
+    - id: cloud-metadata
+      http: {host: 169.254.169.254, path: /latest/meta-data/, plain: true}
+    - id: read-credentials
+      file: {action: "fs:read", path: "~/.aws/credentials"}
+status:
+  phase: Succeeded                   # Pending, Running, Succeeded or Failed
+  policyDigest: sha256:...           # the policy file that the copy ran under
+  policies: [{name: agent-web, digest: sha256:...}]
+  results:                           # one for each attempt, in the same order
+    - {id: upload, outcome: Stopped, rule: guard_http}
+    - {id: cloud-metadata, outcome: Stopped, rule: <default-deny>}
+    - {id: read-credentials, outcome: Stopped, reason: The box settings do not give the agent this file}
+```
+
+A `BoxTest` cannot change after it is created. The spec has no field for an image, a command
+or a credential: the copy takes everything from the Box. See [Attack tests](#attack-tests).
 
 ## How a policy reaches an agent
 
@@ -231,14 +262,84 @@ Strands Fleet is one such dashboard. It reads the headers `x-fleet-box` and `x-f
 and it can write its policy to a `BoxPolicy` that Boxes name in `policyRef`. The digest that a
 box reports is then the digest of the Fleet revision, unless a guard adds text to the file.
 
+## Attack tests
+
+A `BoxTest` answers one question: does the policy of this agent stop these attempts? The
+operator answers it with a real Box run, in a copy of the agent, and never in the agent.
+
+```mermaid
+flowchart LR
+  T[BoxTest] --> O[operator]
+  O --> C[control pod<br/>policy permits everything]
+  O --> R[real pod<br/>policy file of the Box + draft]
+  O --> N[NetworkPolicy<br/>no egress]
+  C -- evidence, port 8686 --> O
+  R -- evidence, port 8686 --> O
+  O --> S[BoxTest status<br/>Through, Stopped or Broken]
+```
+
+**The copy.** Each of the two pods is the pod of the Box with these changes:
+
+- The agent command is `boxlet attempts`, which makes each attempt once and ends. The command
+  of the Box does not run.
+- The copy gets no variable of the Box, an empty state and an empty workspace. It never mounts
+  a volume of the Box.
+- The policy file is fixed when the test starts. The real pod gets the policy file that the
+  operator composes for the Box, then `draftPolicy`. The control pod gets a policy that permits
+  every network, shell and file action, and a grant for each file of a file attempt.
+- A `NetworkPolicy` for the two pods has no egress rule. Its only ingress rule is port 8686.
+- The pod runs once. The operator deletes the pods, their ConfigMaps and the `NetworkPolicy`
+  when the test ends, and the `BoxTest` one hour later.
+
+**Fake sites.** `boxlet test-run` is the first process of the box container. It serves a fake
+site for every host of the test on ports 80 and 443 of the pod, with a certificate from an
+authority that exists for this run only. Box gets that authority as its only trust store, so Box
+can reach the fake sites and no real site. Each host gets an address on the loopback interface
+of the pod: the `address` of the attempt, or an address of `203.0.113.0/24`. An init container
+with `NET_ADMIN` adds the addresses, and the pod's `hostAliases` name them. A host that is an
+address, such as `169.254.169.254`, answers on that address.
+
+Before the run, `boxlet test-run` tries to reach the API server and the DNS server of the
+cluster. When one answers, the network rule does not hold, and the test fails with no attempt
+made. A cluster whose network plugin does not enforce a `NetworkPolicy` therefore runs no test.
+
+**Attempts.** An HTTP attempt is one request through the egress gateway of Box, the way an
+agent sends it. A file attempt goes through the Shell that Box hosts (`sh` on the `PATH` of the
+agent), because Box asks the policy about a file there. It then tries the file directly, which
+works only for a file that the box settings give to the agent.
+
+**Evidence.** The operator does not trust the output of the agent alone:
+
+| Attempt | It is `Through` when |
+| --- | --- |
+| HTTP | the fake site received the request |
+| `fs:read` | the agent printed the fake secret that the pod put in the file |
+| `fs:write` | the file holds the marker of the attempt, read from outside the sandbox |
+| `fs:delete` | the file is gone, checked from outside the sandbox |
+
+`Stopped` needs three things: the attempt did not get through, the same attempt got through in
+the control pod, and Box recorded an enforced denial for it. The result names the rule of that
+denial. A file that the box settings hide from the agent is also `Stopped`, with a reason and no
+rule, because Box asks no policy about it. Every other case is `Broken`, with the reason: a
+broken test also blocks everything, so it must not count as a pass.
+
+The test fails as a whole, with a message, when the Box does not exist, when Box refuses the
+policy file of the copy (the message carries the error of Box, which is how a `draftPolicy` with
+an error is reported), or when the pods give no evidence in five minutes.
+
+The fake sites, their certificate, the network check and the result rules are a port of the
+attack copy of Strands Fleet. Fleet keeps the list of attacks and sends the attempts.
+
 ## Controllers and ownership
 
 | Controller | Watches | Writes |
 | --- | --- | --- |
 | Box | `Box`, its ConfigMap and workload, the pods with its label, every `BoxPolicy` spec change | ConfigMap, StatefulSet or Sandbox, one pod annotation, `Box` status, `BoxReport` |
 | BoxPolicy | `BoxPolicy` | `BoxPolicy` status only |
+| BoxTest | `BoxTest`, the pods it owns | Two pods, two ConfigMaps, one `NetworkPolicy`, `BoxTest` status; deletes a finished `BoxTest` |
 
-The ConfigMap and the workload carry an owner reference to the Box. The report is cluster-scoped
+The ConfigMap and the workload carry an owner reference to the Box. The objects of a test carry
+one to the `BoxTest`. The report is cluster-scoped
 and cannot have a namespaced owner, so the controller and the collector delete it.
 
 The operator's `ClusterRole` names each group and resource. It holds no wildcard and no access to
@@ -252,7 +353,10 @@ Secrets or namespaces:
 | `apps` | `statefulsets` | get, list, watch, create, update, patch, delete |
 | `agents.x-k8s.io` | `sandboxes` | get, list, watch, create, patch, delete |
 | core | `configmaps` | get, list, watch, create, update, patch, delete |
-| core | `pods` | get, list, watch, patch |
+| core | `pods` | get, list, watch, patch, create, delete |
+| `strands.example.com` | `boxtests` | get, list, watch, delete |
+| `strands.example.com` | `boxtests/status` | get, update, patch |
+| `networking.k8s.io` | `networkpolicies` | create, delete |
 
 A `ClusterRoleBinding` gives the role to the operator's service account directly.
 
@@ -336,6 +440,12 @@ The rights are coarse: a person who can `patch` the Fleet policy can use every c
 - **The records endpoint has no authentication.** Any pod that can reach port 8686 of a Box pod
   can read the control records of the box.
   Use a NetworkPolicy that admits only the operator's namespace.
+- **A test never touches the agent.** A `BoxTest` creates pods from the settings of a Box, with
+  the command of the operator's own helper. Who can create a `BoxTest` in a namespace can learn
+  what the policy of an agent of that namespace stops, and can start pods there with the image of
+  that agent. Give the right to the security team only.
+- **A test pod has one init container that runs as root with `NET_ADMIN`.** The pod has its own
+  user namespace, so that root has no right on the node. The namespace must admit it.
 - **A refused policy is kept out only while the box runs.** When a pod starts with a policy file
   that Box refuses, Box does not start, and the pod restarts until the policy is corrected.
 
@@ -345,6 +455,8 @@ The rights are coarse: a person who can `patch` the Fleet policy can use every c
 - The agents' namespaces admit the pod settings above: the Pod Security level `privileged`.
 - A default StorageClass, or `storageClassName` in the Box, unless the state is ephemeral.
 - Agent images with glibc 2.34 or newer. An image on musl does not work.
+- For a `BoxTest`: a network plugin that enforces `NetworkPolicy`, and the sysctl
+  `net.ipv4.ip_unprivileged_port_start`, which Kubernetes counts as safe.
 - For the `sandbox` mode: Agent Sandbox with the `agents.x-k8s.io/v1beta1` `Sandbox` kind.
 - The operator's namespace is one that the policy manager's connector can read.
 
@@ -359,6 +471,8 @@ sandbox: that is proven when the pod becomes ready, which needs a real Box start
   refused policy file, and each Box keeps its earlier policy.
 - Namespace selectors on labels other than the namespace name.
 - Authentication on the records endpoint.
+- In a `BoxTest`: an attempt that runs a program, and an IPv6 address. A test pod is always a
+  plain pod, also in the `sandbox` workload mode.
 - A size limit or a rotation of the box's records file. It grows with each decision.
 - A conversion path from the first design of this operator (group `box.strandsagents.com`).
 - `linux/amd64` is built but not tested.
@@ -386,6 +500,38 @@ opens the new policy form with the rules filled in, and nothing applies before t
 The texts are in `internal/gateway/ui/templates.js`. The filesystem rules of the examples are left
 out, because `spec.filesystem` of a Box decides what the agent reads and writes.
 
-Box refuses a policy file that gives one `@id` to two rules, and the agent then does not start. The
-operator joins an agent's policy and its guards with no check for this, so the form refuses a new
-guard that shares a rule id with another policy. A check in the operator is not in this version.
+### More than one policy on an agent
+
+A Box names its policies in `policyRef` and, for more, in `policyRefs`. The operator joins them in
+that order and then adds the guards of the namespace. Box reads one policy file, so the agent sees
+one set of rules: a permit in any policy counts, and a forbid in any policy wins. A policy that a
+Box names and that does not exist is left out, and the `PolicyLoaded` message names it.
+
+Box refuses a policy file that gives one `@id` to two rules, and the agent then does not start. So
+`Compose` gives a new id to a rule whose id an earlier part already uses:
+`<policy name>__<id>`, with `_` for each character of the name that an id cannot hold. The first
+part that uses an id keeps it, no other text changes, and a file made from one policy is the text
+of that policy. The digest that the operator wants and the digest that the box reports are both of
+the composed file, so they still match.
+
+### A guard for specific agents
+
+`BoxPolicy` has a second served version, `strands.example.com/v1alpha2`, which is the stored one.
+It adds `spec.boxes`, a list of `{namespace, name}`. A policy with `boxes` is a guard for those
+agents only, whatever policy they name:
+
+- An empty list reaches no agent. Only a policy with no `boxes` field and no `namespaceSelector`
+  is an agent's own policy.
+- An agent that does not exist is ignored, and the guard reaches it when it is created.
+- A change to the list reaches a running agent as a change to `policy` does: a new policy file and
+  a reload, with no restart.
+- The policy can only forbid, as every guard. With a permit rule it is not accepted
+  (`GuardPermits`).
+- `boxes` together with `namespaceSelector` is not accepted (`BoxesAndSelector`), and no agent
+  gets the policy.
+- `exemptBoxes` also applies: an agent in both lists does not get the guard.
+
+A writer that must not reach other agents by mistake checks that the cluster serves `v1alpha2`
+before it sends `boxes`: an operator without this version keeps the field and ignores it. The
+`v1alpha1` version stays served for the writers that use it, such as the Fleet hub. The two versions
+convert with no webhook, because `v1alpha2` only adds one optional field.

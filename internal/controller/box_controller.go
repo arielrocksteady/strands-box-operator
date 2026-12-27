@@ -24,6 +24,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -50,6 +51,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	boxv1alpha1 "github.com/strands-agents/box/operator/api/v1alpha1"
+	boxv1alpha2 "github.com/strands-agents/box/operator/api/v1alpha2"
 	"github.com/strands-agents/box/operator/internal/boxconfig"
 	"github.com/strands-agents/box/operator/internal/records"
 )
@@ -94,8 +96,8 @@ type policyFile struct {
 	parts  []boxconfig.PolicyPart
 	text   string
 	digest string
-	// missing names the policy that the Box references and that does not exist.
-	missing string
+	// missing names the policies that the Box references and that do not exist.
+	missing []string
 }
 
 func (f policyFile) loaded() []boxv1alpha1.LoadedPolicy {
@@ -221,30 +223,48 @@ func (r *BoxReconciler) reconcile(ctx context.Context, box *boxv1alpha1.Box) (ct
 
 // policyFor composes the policy file of a Box: its own policy, then each guard of its namespace.
 func (r *BoxReconciler) policyFor(ctx context.Context, box *boxv1alpha1.Box) (policyFile, error) {
-	all := &boxv1alpha1.BoxPolicyList{}
+	all := &boxv1alpha2.BoxPolicyList{}
 	if err := r.List(ctx, all); err != nil {
 		return policyFile{}, err
 	}
 	var file policyFile
-	own := ""
-	if box.Spec.PolicyRef != nil {
-		own = box.Spec.PolicyRef.Name
-		file.missing = own
-		for i := range all.Items {
-			if all.Items[i].Name == own && all.Items[i].DeletionTimestamp == nil {
-				file.parts = append(file.parts, boxconfig.PolicyPart{Name: own, Text: all.Items[i].Spec.Policy})
-				file.missing = ""
-			}
+	existing := make(map[string]*boxv1alpha2.BoxPolicy, len(all.Items))
+	for i := range all.Items {
+		if all.Items[i].DeletionTimestamp == nil {
+			existing[all.Items[i].Name] = &all.Items[i]
+		}
+	}
+	own := map[string]bool{}
+	for _, name := range ownPolicies(box) {
+		own[name] = true
+		if policy, ok := existing[name]; ok {
+			file.parts = append(file.parts, boxconfig.PolicyPart{Name: name, Text: policy.Spec.Policy})
+		} else {
+			file.missing = append(file.missing, name)
 		}
 	}
 	for _, guard := range guards(all.Items, box) {
-		if guard.Name != own {
+		if !own[guard.Name] {
 			file.parts = append(file.parts, boxconfig.PolicyPart{Name: guard.Name, Text: guard.Spec.Policy})
 		}
 	}
 	file.text = boxconfig.Compose(file.parts)
 	file.digest = boxconfig.Digest(file.text)
 	return file, nil
+}
+
+// ownPolicies returns the names of the policies a Box names, policyRef first, each name once.
+func ownPolicies(box *boxv1alpha1.Box) []string {
+	var names []string
+	if box.Spec.PolicyRef != nil {
+		names = append(names, box.Spec.PolicyRef.Name)
+	}
+	for _, ref := range box.Spec.PolicyRefs {
+		if !slices.Contains(names, ref.Name) {
+			names = append(names, ref.Name)
+		}
+	}
+	return names
 }
 
 func configMapName(box *boxv1alpha1.Box) string {
@@ -278,8 +298,9 @@ func (r *BoxReconciler) observe(ctx context.Context, box *boxv1alpha1.Box, pod *
 		logf.FromContext(ctx).Error(err, "Failed to write the BoxReport")
 	}
 	note := ""
-	if policy.missing != "" {
-		note = fmt.Sprintf(" BoxPolicy %q does not exist, so the file holds the guards only.", policy.missing)
+	if len(policy.missing) > 0 {
+		note = fmt.Sprintf(" The Box names policies that do not exist, so the file leaves them out: %s.",
+			strings.Join(policy.missing, ", "))
 	}
 	switch {
 	case run.Digest == policy.digest:
@@ -689,7 +710,7 @@ func (r *BoxReconciler) SetupWithManager(mgr ctrl.Manager) error {
 		For(&boxv1alpha1.Box{}).
 		Owns(&corev1.ConfigMap{}).
 		// The status of a policy changes no policy file.
-		Watches(&boxv1alpha1.BoxPolicy{}, handler.EnqueueRequestsFromMapFunc(r.allBoxes),
+		Watches(&boxv1alpha2.BoxPolicy{}, handler.EnqueueRequestsFromMapFunc(r.allBoxes),
 			ctrlbuilder.WithPredicates(predicate.GenerationChangedPredicate{})).
 		Watches(&corev1.Pod{}, handler.EnqueueRequestsFromMapFunc(boxOfPod)).
 		// One Box that fails or waits must not hold up the others.

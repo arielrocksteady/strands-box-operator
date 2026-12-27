@@ -25,7 +25,7 @@ import (
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
-	boxv1alpha1 "github.com/strands-agents/box/operator/api/v1alpha1"
+	boxv1alpha2 "github.com/strands-agents/box/operator/api/v1alpha2"
 )
 
 // BoxPolicyReconciler reports on each BoxPolicy in its status. It never changes a spec, a label, an
@@ -37,14 +37,14 @@ type BoxPolicyReconciler struct {
 
 // Reconcile sets the Accepted condition of one BoxPolicy.
 func (r *BoxPolicyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	policy := &boxv1alpha1.BoxPolicy{}
+	policy := &boxv1alpha2.BoxPolicy{}
 	if err := r.Get(ctx, req.NamespacedName, policy); err != nil {
 		return ctrl.Result{}, client.IgnoreNotFound(err)
 	}
 	condition := metav1.Condition{
-		Type:               boxv1alpha1.BoxPolicyConditionAccepted,
+		Type:               boxv1alpha2.BoxPolicyConditionAccepted,
 		Status:             metav1.ConditionTrue,
-		Reason:             boxv1alpha1.BoxPolicyReasonAccepted,
+		Reason:             boxv1alpha2.BoxPolicyReasonAccepted,
 		Message:            "The operator uses this policy.",
 		ObservedGeneration: policy.Generation,
 	}
@@ -62,7 +62,7 @@ func (r *BoxPolicyReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 // SetupWithManager sets up the controller with the Manager.
 func (r *BoxPolicyReconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
-		For(&boxv1alpha1.BoxPolicy{}).
+		For(&boxv1alpha2.BoxPolicy{}).
 		Named("boxpolicy").
 		Complete(r)
 }

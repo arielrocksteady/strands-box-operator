@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -34,14 +35,17 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	boxv1alpha1 "github.com/strands-agents/box/operator/api/v1alpha1"
+	boxv1alpha2 "github.com/strands-agents/box/operator/api/v1alpha2"
 	"github.com/strands-agents/box/operator/internal/boxconfig"
 	"github.com/strands-agents/box/operator/internal/records"
 )
 
 const (
-	enforced  = "enforce"
-	ownText   = "permit(principal, action, resource);\n"
-	guardText = `@id("native_00000000_connect") forbid(principal, action == Box::Action::"net:connect", resource);`
+	agentCommand = "/usr/bin/agent"
+	agentImage   = "example.com/agent:1"
+	enforced     = "enforce"
+	ownText      = "permit(principal, action, resource);\n"
+	guardText    = `@id("native_00000000_connect") forbid(principal, action == Box::Action::"net:connect", resource);`
 )
 
 var fakeRuns sync.Map
@@ -63,10 +67,10 @@ func newNamespace() string {
 	return name
 }
 
-func newPolicy(name, text string, selector *metav1.LabelSelector) *boxv1alpha1.BoxPolicy {
-	policy := &boxv1alpha1.BoxPolicy{
+func newPolicy(name, text string, selector *metav1.LabelSelector) *boxv1alpha2.BoxPolicy {
+	policy := &boxv1alpha2.BoxPolicy{
 		ObjectMeta: metav1.ObjectMeta{Name: name},
-		Spec:       boxv1alpha1.BoxPolicySpec{Policy: text, NamespaceSelector: selector},
+		Spec:       boxv1alpha2.BoxPolicySpec{Policy: text, NamespaceSelector: selector},
 	}
 	Expect(k8sClient.Create(ctx, policy)).To(Succeed())
 	DeferCleanup(func() { _ = k8sClient.Delete(ctx, policy) })
@@ -81,7 +85,7 @@ func inNamespaces(names ...string) *metav1.LabelSelector {
 func newBox(namespace, name, policy string) *boxv1alpha1.Box {
 	box := &boxv1alpha1.Box{
 		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name},
-		Spec:       boxv1alpha1.BoxSpec{Image: "example.com/agent:1", Command: []string{"/usr/bin/agent"}},
+		Spec:       boxv1alpha1.BoxSpec{Image: agentImage, Command: []string{agentCommand}},
 	}
 	if policy != "" {
 		box.Spec.PolicyRef = &boxv1alpha1.PolicyReference{Name: policy}
@@ -179,7 +183,8 @@ var _ = Describe("Box controller", func() {
 		newPolicy("guard-other-"+namespace, guardText+" // other", inNamespaces("another-namespace"))
 		box := newBox(namespace, "agent", "own-"+namespace)
 
-		Eventually(policyFileOf(box)).Should(Equal(ownText + "\n" + guardText + " // a\n" + guardText + " // b"))
+		renamed := strings.Replace(guardText, `@id("`, `@id("guard_b_`+strings.ReplaceAll(namespace, "-", "_")+`__`, 1)
+		Eventually(policyFileOf(box)).Should(Equal(ownText + "\n" + guardText + " // a\n" + renamed + " // b"))
 
 		statefulSet := statefulSetOf(box)
 		Expect(*statefulSet.Spec.Replicas).To(Equal(int32(1)))
@@ -191,7 +196,7 @@ var _ = Describe("Box controller", func() {
 		Expect(*container.SecurityContext.ProcMount).To(Equal(corev1.UnmaskedProcMount))
 		Expect(container.SecurityContext.SeccompProfile.Type).To(Equal(corev1.SeccompProfileTypeUnconfined))
 		Expect(container.SecurityContext.AppArmorProfile.Type).To(Equal(corev1.AppArmorProfileTypeUnconfined))
-		Expect(container.Command).NotTo(ContainElement("/usr/bin/agent"))
+		Expect(container.Command).NotTo(ContainElement(agentCommand))
 		Expect(container.Args).To(BeEmpty())
 		for _, mount := range container.VolumeMounts {
 			if mount.Name == configVolume {
@@ -210,12 +215,73 @@ var _ = Describe("Box controller", func() {
 		Eventually(policyFileOf(absent)).Should(Equal(guardText))
 	})
 
+	It("gives a policy with boxes to the listed agents only", func() {
+		namespace := newNamespace()
+		create := func(name, text string, boxes []boxv1alpha2.BoxReference, selector *metav1.LabelSelector) *boxv1alpha2.BoxPolicy {
+			policy := &boxv1alpha2.BoxPolicy{
+				ObjectMeta: metav1.ObjectMeta{Name: name + "-" + namespace},
+				Spec:       boxv1alpha2.BoxPolicySpec{Policy: text, Boxes: &boxes, NamespaceSelector: selector},
+			}
+			Expect(k8sClient.Create(ctx, policy)).To(Succeed())
+			DeferCleanup(func() { _ = k8sClient.Delete(ctx, policy) })
+			return policy
+		}
+		listed := []boxv1alpha2.BoxReference{{Namespace: namespace, Name: "listed"}, {Namespace: namespace, Name: "later"}}
+		create("boxes", guardText, listed, nil)
+		create("boxes-empty", guardText+" // empty", []boxv1alpha2.BoxReference{}, nil)
+		permits := create("boxes-permits", "permit(principal, action, resource);", listed, nil)
+		both := create("boxes-both", guardText+" // both", listed, inNamespaces(namespace))
+
+		listedBox := newBox(namespace, "listed", "")
+		other := newBox(namespace, "other", "")
+		Eventually(policyFileOf(listedBox)).Should(Equal(guardText))
+		Eventually(policyFileOf(other)).Should(BeEmpty())
+		Consistently(policyFileOf(other), time.Second).Should(BeEmpty())
+
+		later := newBox(namespace, "later", "")
+		Eventually(policyFileOf(later)).Should(Equal(guardText))
+
+		for policy, reason := range map[*boxv1alpha2.BoxPolicy]string{
+			permits: boxv1alpha2.BoxPolicyReasonGuardPermits,
+			both:    boxv1alpha2.BoxPolicyReasonBoxesAndSelector,
+		} {
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(policy), policy)).To(Succeed())
+				condition := meta.FindStatusCondition(policy.Status.Conditions, boxv1alpha2.BoxPolicyConditionAccepted)
+				g.Expect(condition).NotTo(BeNil())
+				g.Expect(condition.Reason).To(Equal(reason))
+			}).Should(Succeed())
+		}
+
+		stored := &boxv1alpha2.BoxPolicy{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: "boxes-empty-" + namespace}, stored)).To(Succeed())
+		Expect(stored.Spec.Boxes).NotTo(BeNil())
+		Expect(*stored.Spec.Boxes).To(BeEmpty())
+	})
+
+	It("joins every policy a Box names and gives a shared rule id a new name", func() {
+		namespace := newNamespace()
+		newPolicy("first-"+namespace, `@id("a") permit(x);`, nil)
+		newPolicy("second-"+namespace, `@id("a") permit(y);`, nil)
+		box := &boxv1alpha1.Box{
+			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "two"},
+			Spec: boxv1alpha1.BoxSpec{Image: agentImage, Command: []string{agentCommand},
+				PolicyRef: &boxv1alpha1.PolicyReference{Name: "first-" + namespace},
+				PolicyRefs: []boxv1alpha1.PolicyReference{
+					{Name: "second-" + namespace}, {Name: "no-such-policy"}}},
+		}
+		Expect(k8sClient.Create(ctx, box)).To(Succeed())
+
+		second := strings.ReplaceAll("second-"+namespace, "-", "_")
+		Eventually(policyFileOf(box)).Should(Equal(`@id("a") permit(x);` + "\n" + `@id("` + second + `__a") permit(y);`))
+	})
+
 	It("leaves out a guard for an exempt Box, a namespace it does not select and a guard that permits", func() {
 		namespace := newNamespace()
-		exemptGuard := &boxv1alpha1.BoxPolicy{
+		exemptGuard := &boxv1alpha2.BoxPolicy{
 			ObjectMeta: metav1.ObjectMeta{Name: "guard-exempt-" + namespace},
-			Spec: boxv1alpha1.BoxPolicySpec{Policy: guardText, NamespaceSelector: inNamespaces(namespace),
-				ExemptBoxes: []boxv1alpha1.BoxReference{{Namespace: namespace, Name: "exempt"}}},
+			Spec: boxv1alpha2.BoxPolicySpec{Policy: guardText, NamespaceSelector: inNamespaces(namespace),
+				ExemptBoxes: []boxv1alpha2.BoxReference{{Namespace: namespace, Name: "exempt"}}},
 		}
 		Expect(k8sClient.Create(ctx, exemptGuard)).To(Succeed())
 		DeferCleanup(func() { _ = k8sClient.Delete(ctx, exemptGuard) })
@@ -229,12 +295,12 @@ var _ = Describe("Box controller", func() {
 		Eventually(policyFileOf(other)).Should(Equal(guardText))
 		Eventually(policyFileOf(exemptBox)).Should(BeEmpty())
 
-		for policy, reason := range map[*boxv1alpha1.BoxPolicy]string{
-			permits: boxv1alpha1.BoxPolicyReasonGuardPermits, badKey: boxv1alpha1.BoxPolicyReasonBadSelector} {
+		for policy, reason := range map[*boxv1alpha2.BoxPolicy]string{
+			permits: boxv1alpha2.BoxPolicyReasonGuardPermits, badKey: boxv1alpha2.BoxPolicyReasonBadSelector} {
 			Eventually(func() string {
-				current := &boxv1alpha1.BoxPolicy{}
+				current := &boxv1alpha2.BoxPolicy{}
 				_ = k8sClient.Get(ctx, client.ObjectKeyFromObject(policy), current)
-				condition := meta.FindStatusCondition(current.Status.Conditions, boxv1alpha1.BoxPolicyConditionAccepted)
+				condition := meta.FindStatusCondition(current.Status.Conditions, boxv1alpha2.BoxPolicyConditionAccepted)
 				if condition == nil {
 					return ""
 				}
@@ -354,7 +420,7 @@ var _ = Describe("Box controller", func() {
 		namespace := newNamespace()
 		broken := &boxv1alpha1.Box{
 			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "broken"},
-			Spec: boxv1alpha1.BoxSpec{Image: "example.com/agent:1", Command: []string{"/usr/bin/agent"},
+			Spec: boxv1alpha1.BoxSpec{Image: agentImage, Command: []string{agentCommand},
 				Filesystem: boxv1alpha1.FilesystemSpec{Write: []boxv1alpha1.AbsolutePath{"/etc/box"}}},
 		}
 		Expect(k8sClient.Create(ctx, broken)).To(Succeed())

@@ -30,6 +30,7 @@ import (
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
 	boxv1alpha1 "github.com/strands-agents/box/operator/api/v1alpha1"
+	boxv1alpha2 "github.com/strands-agents/box/operator/api/v1alpha2"
 )
 
 // ReadyCheck passes only while the operator can do its work: its cache follows the cluster and the
@@ -41,7 +42,7 @@ func ReadyCheck(informers cache.Cache, live client.Reader) healthz.Checker {
 		if !informers.WaitForCacheSync(ctx) {
 			return errors.New("the cache does not follow the cluster")
 		}
-		return live.List(ctx, &boxv1alpha1.BoxPolicyList{}, client.Limit(1))
+		return live.List(ctx, &boxv1alpha2.BoxPolicyList{}, client.Limit(1))
 	}
 }
 

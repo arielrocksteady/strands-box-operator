@@ -30,6 +30,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 
 	boxv1alpha1 "github.com/strands-agents/box/operator/api/v1alpha1"
+	boxv1alpha2 "github.com/strands-agents/box/operator/api/v1alpha2"
 )
 
 const (
@@ -67,6 +68,8 @@ const (
 	appArmorLocalhost      = "localhost/"
 
 	boxContainerName = "box"
+
+	allCapabilities corev1.Capability = "ALL"
 
 	// The user and group that run Box and the workload. The upstream EKS example uses the same IDs.
 	sandboxUID int64 = 991
@@ -114,7 +117,7 @@ func sandboxContainerSecurity(appArmor *corev1.AppArmorProfile) *corev1.Security
 		RunAsGroup:               new(sandboxGID),
 		Privileged:               new(false),
 		AllowPrivilegeEscalation: new(false),
-		Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+		Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{allCapabilities}},
 		SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeUnconfined},
 		AppArmorProfile:          appArmor,
 		ProcMount:                new(corev1.UnmaskedProcMount),
@@ -130,7 +133,7 @@ func restrictedContainerSecurity() *corev1.SecurityContext {
 		Privileged:               new(false),
 		AllowPrivilegeEscalation: new(false),
 		ReadOnlyRootFilesystem:   new(true),
-		Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+		Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{allCapabilities}},
 		SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 	}
 }
@@ -179,28 +182,35 @@ var (
 )
 
 // guardProblem says why the operator leaves a guard out of every policy file. A policy with no
-// namespace selector is not a guard and has no problem.
-func guardProblem(policy *boxv1alpha1.BoxPolicy) (reason, message string) {
+// namespace selector and no boxes is not a guard and has no problem.
+func guardProblem(policy *boxv1alpha2.BoxPolicy) (reason, message string) {
 	selector := policy.Spec.NamespaceSelector
-	if selector == nil {
+	if selector == nil && policy.Spec.Boxes == nil {
 		return "", ""
 	}
+	if selector != nil && policy.Spec.Boxes != nil {
+		return boxv1alpha2.BoxPolicyReasonBoxesAndSelector,
+			"A policy names agents in boxes or selects namespaces, not the two. No agent gets it."
+	}
+	if selector == nil {
+		selector = &metav1.LabelSelector{}
+	}
 	if _, err := metav1.LabelSelectorAsSelector(selector); err != nil {
-		return boxv1alpha1.BoxPolicyReasonBadSelector, "The namespace selector is not valid: " + err.Error()
+		return boxv1alpha2.BoxPolicyReasonBadSelector, "The namespace selector is not valid: " + err.Error()
 	}
 	for key := range selector.MatchLabels {
 		if key != NamespaceNameLabel {
-			return boxv1alpha1.BoxPolicyReasonBadSelector, selectorKeyMessage(key)
+			return boxv1alpha2.BoxPolicyReasonBadSelector, selectorKeyMessage(key)
 		}
 	}
 	for _, expression := range selector.MatchExpressions {
 		if expression.Key != NamespaceNameLabel {
-			return boxv1alpha1.BoxPolicyReasonBadSelector, selectorKeyMessage(expression.Key)
+			return boxv1alpha2.BoxPolicyReasonBadSelector, selectorKeyMessage(expression.Key)
 		}
 	}
 	text := policyString.ReplaceAllString(policyComment.ReplaceAllString(policy.Spec.Policy, ""), `""`)
 	if permitRule.MatchString(text) {
-		return boxv1alpha1.BoxPolicyReasonGuardPermits,
+		return boxv1alpha2.BoxPolicyReasonGuardPermits,
 			"A guard can only forbid. This policy has a permit rule, so no agent gets it."
 	}
 	return "", ""
@@ -211,15 +221,22 @@ func selectorKeyMessage(key string) string {
 }
 
 // guards returns the guards that apply to a Box, sorted by name.
-func guards(policies []boxv1alpha1.BoxPolicy, box *boxv1alpha1.Box) []*boxv1alpha1.BoxPolicy {
+func guards(policies []boxv1alpha2.BoxPolicy, box *boxv1alpha1.Box) []*boxv1alpha2.BoxPolicy {
 	namespace := labels.Set{NamespaceNameLabel: box.Namespace}
-	var out []*boxv1alpha1.BoxPolicy
+	var out []*boxv1alpha2.BoxPolicy
 	for i := range policies {
 		policy := &policies[i]
-		if policy.Spec.NamespaceSelector == nil || policy.DeletionTimestamp != nil {
+		if (policy.Spec.NamespaceSelector == nil && policy.Spec.Boxes == nil) || policy.DeletionTimestamp != nil {
 			continue
 		}
 		if reason, _ := guardProblem(policy); reason != "" {
+			continue
+		}
+		if policy.Spec.Boxes != nil {
+			if !names(*policy.Spec.Boxes, box) || exempt(policy, box) {
+				continue
+			}
+			out = append(out, policy)
 			continue
 		}
 		selector, _ := metav1.LabelSelectorAsSelector(policy.Spec.NamespaceSelector)
@@ -228,12 +245,16 @@ func guards(policies []boxv1alpha1.BoxPolicy, box *boxv1alpha1.Box) []*boxv1alph
 		}
 		out = append(out, policy)
 	}
-	slices.SortFunc(out, func(a, b *boxv1alpha1.BoxPolicy) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(out, func(a, b *boxv1alpha2.BoxPolicy) int { return strings.Compare(a.Name, b.Name) })
 	return out
 }
 
-func exempt(policy *boxv1alpha1.BoxPolicy, box *boxv1alpha1.Box) bool {
-	for _, ref := range policy.Spec.ExemptBoxes {
+func exempt(policy *boxv1alpha2.BoxPolicy, box *boxv1alpha1.Box) bool {
+	return names(policy.Spec.ExemptBoxes, box)
+}
+
+func names(refs []boxv1alpha2.BoxReference, box *boxv1alpha1.Box) bool {
+	for _, ref := range refs {
 		if ref.Namespace == box.Namespace && ref.Name == box.Name {
 			return true
 		}

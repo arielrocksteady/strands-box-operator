@@ -122,6 +122,17 @@ func TestCompose(t *testing.T) {
 	if Compose([]PolicyPart{{Text: "x"}}) != "x" {
 		t.Error("Compose changed a single part")
 	}
+	shared := Compose([]PolicyPart{
+		{Name: "open", Text: `@id("a") permit(x); @id("a") permit(y);`},
+		{Name: "no-local", Text: `@id("a") forbid(x); @id("b") forbid(y);`},
+		{Name: "third", Text: `@id("a") forbid(z); @id("no_local__a") forbid(w);`},
+	})
+	wantShared := `@id("a") permit(x); @id("a") permit(y);` + "\n" +
+		`@id("no_local__a") forbid(x); @id("b") forbid(y);` + "\n" +
+		`@id("third__a") forbid(z); @id("third__no_local__a") forbid(w);`
+	if shared != wantShared {
+		t.Errorf("Compose with shared rule ids =\n%s\nwant\n%s", shared, wantShared)
+	}
 	if !strings.HasPrefix(Digest("x"), "sha256:2d71") {
 		t.Errorf("Digest = %s", Digest("x"))
 	}
@@ -131,5 +142,25 @@ func TestCoreName(t *testing.T) {
 	long := strings.Repeat("a", 40)
 	if got := CoreName(long); len(got) > 32 || got == CoreName(long+"b") {
 		t.Errorf("CoreName(%q) = %q", long, got)
+	}
+}
+
+func TestRenderGrantsReadWithWrite(t *testing.T) {
+	box := sampleBox()
+	box.Spec.Filesystem.Write = []boxv1alpha1.AbsolutePath{"/data/out", "/usr/lib/agent"}
+	text, err := Render(box, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Agent struct {
+			Filesystem struct{ Read, Write []string }
+		}
+	}
+	if err := toml.Unmarshal([]byte(text), &got); err != nil {
+		t.Fatal(err)
+	}
+	if read := strings.Join(got.Agent.Filesystem.Read, " "); read != "/usr/lib/agent /data/out" {
+		t.Errorf("read = %q", read)
 	}
 }

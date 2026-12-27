@@ -21,6 +21,8 @@ rules:
   resources:
   - pods
   verbs:
+  - create
+  - delete
   - get
   - list
   - patch
@@ -49,6 +51,13 @@ rules:
   - update
   - watch
 - apiGroups:
+  - networking.k8s.io
+  resources:
+  - networkpolicies
+  verbs:
+  - create
+  - delete
+- apiGroups:
   - strands.example.com
   resources:
   - boxes
@@ -62,6 +71,7 @@ rules:
   resources:
   - boxes/status
   - boxpolicies/status
+  - boxtests/status
   verbs:
   - get
   - patch
@@ -77,4 +87,13 @@ rules:
   - list
   - patch
   - update
+  - watch
+- apiGroups:
+  - strands.example.com
+  resources:
+  - boxtests
+  verbs:
+  - delete
+  - get
+  - list
   - watch

@@ -36,6 +36,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 
 	boxv1alpha1 "github.com/strands-agents/box/operator/api/v1alpha1"
+	boxv1alpha2 "github.com/strands-agents/box/operator/api/v1alpha2"
 	"github.com/strands-agents/box/operator/internal/boxconfig"
 	"github.com/strands-agents/box/operator/internal/controller"
 )
@@ -269,7 +270,7 @@ func TestPoliciesAndReportsAreClusterWide(t *testing.T) {
 		"spec:\n  policy: forbid(principal, action, resource);\n  namespaceSelector: {}\n"
 	code, body := request(t, server, http.MethodPost, "/api/v1/policies", goodToken, guard)
 	expect(t, code, body, http.StatusCreated)
-	var created boxv1alpha1.BoxPolicy
+	var created boxv1alpha2.BoxPolicy
 	if err := json.Unmarshal([]byte(body), &created); err != nil {
 		t.Fatal(err)
 	}
@@ -307,7 +308,11 @@ func TestTheFixedMapperNamesTheRealResources(t *testing.T) {
 		t.Fatal(err)
 	}
 	for kind, resource := range map[string]string{"Box": "boxes", "BoxPolicy": "boxpolicies", "BoxReport": "boxreports"} {
-		mapping, err := session.RESTMapper().RESTMapping(boxv1alpha1.GroupVersion.WithKind(kind).GroupKind(), boxv1alpha1.GroupVersion.Version)
+		version := boxv1alpha1.GroupVersion.Version
+		if kind == "BoxPolicy" {
+			version = boxv1alpha2.GroupVersion.Version
+		}
+		mapping, err := session.RESTMapper().RESTMapping(boxv1alpha1.GroupVersion.WithKind(kind).GroupKind(), version)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -2,5 +2,6 @@
 resources:
 - strands_v1alpha1_boxpolicy.yaml
 - strands_v1alpha1_box.yaml
-# The guard is not in this list: apply strands_v1alpha1_guard.yaml to see it reach the running agent.
+# The guard and the test are not in this list: apply strands_v1alpha1_guard.yaml to see it reach the
+# running agent, and strands_v1alpha1_boxtest.yaml to test the agent.
 # +kubebuilder:scaffold:manifestskustomizesamples

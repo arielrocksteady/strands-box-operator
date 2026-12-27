@@ -31,6 +31,7 @@ import (
 	"sigs.k8s.io/yaml"
 
 	boxv1alpha1 "github.com/strands-agents/box/operator/api/v1alpha1"
+	boxv1alpha2 "github.com/strands-agents/box/operator/api/v1alpha2"
 )
 
 const (
@@ -96,7 +97,7 @@ func isBlocked(site string) func() bool {
 
 // policyDigest is the SHA-256 of spec.policy of a manifest, as a report names it.
 func policyDigest(manifest []byte) string {
-	policy := &boxv1alpha1.BoxPolicy{}
+	policy := &boxv1alpha2.BoxPolicy{}
 	Expect(yaml.Unmarshal(manifest, policy)).To(Succeed())
 	sum := sha256.Sum256([]byte(policy.Spec.Policy))
 	return "sha256:" + hex.EncodeToString(sum[:])

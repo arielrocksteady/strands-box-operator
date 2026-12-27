@@ -22,6 +22,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"path"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
@@ -58,12 +60,43 @@ type PolicyPart struct {
 	Text string
 }
 
-// Compose returns the policy file of an agent: its own policy first, then the guards in the order
-// given, with one line break between two parts and no other change to a text.
+var (
+	ruleID      = regexp.MustCompile(`@id\(\s*"([^"]*)"\s*\)`)
+	notIDLetter = regexp.MustCompile(`[^A-Za-z0-9_]`)
+)
+
+// Compose returns the policy file of an agent: its own policies first, then the guards in the
+// order given, with one line break between two parts. Box refuses a file that gives one rule id
+// to two rules, and the agent then does not start. So a rule id that an earlier part already uses
+// gets the name of its policy in front. No other text changes, and a single part never changes.
 func Compose(parts []PolicyPart) string {
+	used := map[string]bool{}
 	texts := make([]string, 0, len(parts))
 	for _, part := range parts {
-		texts = append(texts, part.Text)
+		mine := map[string]bool{}
+		renamed := map[string]string{}
+		text := ruleID.ReplaceAllStringFunc(part.Text, func(match string) string {
+			id := ruleID.FindStringSubmatch(match)[1]
+			if !used[id] {
+				mine[id] = true
+				return match
+			}
+			if _, ok := renamed[id]; !ok {
+				name := notIDLetter.ReplaceAllString(part.Name, "_") + "__" + id
+				for n := 2; used[name] || mine[name]; n++ {
+					name = fmt.Sprintf("%s__%s_%d", notIDLetter.ReplaceAllString(part.Name, "_"), id, n)
+				}
+				renamed[id] = name
+			}
+			return `@id("` + renamed[id] + `")`
+		})
+		for id := range mine {
+			used[id] = true
+		}
+		for _, name := range renamed {
+			used[name] = true
+		}
+		texts = append(texts, text)
 	}
 	return strings.Join(texts, "\n")
 }
@@ -155,6 +188,12 @@ func Render(box *boxv1alpha1.Box, telemetry *Telemetry) (string, error) {
 	fs := filesystemTable{
 		Read: paths(spec.Filesystem.Read), Write: paths(spec.Filesystem.Write),
 		Exec: paths(spec.Filesystem.Exec), Deny: paths(spec.Filesystem.Deny),
+	}
+	// Box refuses a write grant that no read grant covers: Linux cannot enforce write-only access.
+	for _, written := range fs.Write {
+		if !slices.Contains(fs.Read, written) {
+			fs.Read = append(fs.Read, written)
+		}
 	}
 	if len(fs.Read)+len(fs.Write)+len(fs.Exec)+len(fs.Deny) > 0 {
 		agent.Filesystem = &fs

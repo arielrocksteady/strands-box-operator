@@ -5,6 +5,7 @@ resources:
 - bases/strands.example.com_boxes.yaml
 - bases/strands.example.com_boxpolicies.yaml
 - bases/strands.example.com_boxreports.yaml
+- bases/strands.example.com_boxtests.yaml
 # +kubebuilder:scaffold:crdkustomizeresource
 
 patches:

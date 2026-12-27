@@ -10,7 +10,9 @@ policy that each running box loaded.
   forbid.
 - **`BoxReport`** is written by the operator for each running Box. It names the policies the box
   says it loaded, with their digests.
-- **`box-gateway`** is a web console and an HTTP API to manage all three.
+- **`BoxTest`** runs attack attempts in a copy of one Box, with fake sites and no way out, and
+  reports which attempts the policy stopped and by which rule.
+- **`box-gateway`** is a web console and an HTTP API to manage the first three.
 
 [docs/architecture.md](docs/architecture.md) is the source of truth for the design.
 
@@ -183,12 +185,13 @@ The project follows the [Kubebuilder](https://book.kubebuilder.io/) layout:
 
 | Path | Content |
 | --- | --- |
-| `api/v1alpha1` | The `Box`, `BoxPolicy` and `BoxReport` types |
-| `internal/controller` | The two reconcilers, the readiness check and the report collector |
+| `api/v1alpha1` | The `Box`, `BoxPolicy`, `BoxReport` and `BoxTest` types |
+| `internal/controller` | The three reconcilers, the readiness check and the report collector |
 | `internal/boxconfig` | Composes the policy file and renders `box.toml` |
 | `internal/records` | Reads the control records of a box |
 | `internal/gateway`, `cmd/gateway` | The console and its API |
-| `internal/boxlet`, `cmd/boxlet` | The in-pod helper: install, passwd |
+| `internal/boxlet`, `cmd/boxlet` | The in-pod helper: install, passwd, and the commands of a test pod |
+| `internal/boxtest` | A test pod: the attempts, the fake sites, the evidence and the result rules |
 | `launcher` | The Rust launcher: starts Box through its library and reloads its policy |
 | `Dockerfile.runtime` | The runtime image: the launcher and the Box helpers from one pinned Box commit |
 | `dist/chart` | The Helm chart |

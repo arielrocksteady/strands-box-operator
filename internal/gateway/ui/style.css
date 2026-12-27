@@ -266,7 +266,7 @@ a { color: var(--foreground); text-underline-offset: 3px; }
 }
 #list table { table-layout: fixed; }
 .col-name { width: 17%; }
-.col-namespaces, .col-type { width: 17%; }
+.col-reaches, .col-type { width: 17%; }
 .col-accepted { width: 12%; }
 .col-agents-here { width: 12%; }
 .col-age { width: 8%; }

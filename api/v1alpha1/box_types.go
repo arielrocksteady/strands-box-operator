@@ -107,7 +107,7 @@ type VolumeSpec struct {
 	StorageClassName *string `json:"storageClassName,omitempty"`
 }
 
-// PolicyReference names the BoxPolicy that holds the agent's own policy.
+// PolicyReference names a BoxPolicy of the agent.
 type PolicyReference struct {
 	// +kubebuilder:validation:MinLength=1
 	// +required
@@ -141,6 +141,14 @@ type BoxSpec struct {
 	// too, also when policyRef is not set or names no object.
 	// +optional
 	PolicyRef *PolicyReference `json:"policyRef,omitempty"`
+
+	// policyRefs names more BoxPolicies of the agent. The operator joins them after policyRef, in
+	// this order. A permit in any of them counts, and a forbid in any of them wins.
+	// +listType=map
+	// +listMapKey=name
+	// +kubebuilder:validation:MaxItems=16
+	// +optional
+	PolicyRefs []PolicyReference `json:"policyRefs,omitempty"`
 
 	// state stores the box's own data. The agent cannot reach it.
 	// +optional

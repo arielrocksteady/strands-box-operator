@@ -35,6 +35,7 @@ import (
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 
 	boxv1alpha1 "github.com/strands-agents/box/operator/api/v1alpha1"
+	boxv1alpha2 "github.com/strands-agents/box/operator/api/v1alpha2"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -64,6 +65,8 @@ var _ = BeforeSuite(func() {
 
 	var err error
 	err = boxv1alpha1.AddToScheme(scheme.Scheme)
+	Expect(err).NotTo(HaveOccurred())
+	err = boxv1alpha2.AddToScheme(scheme.Scheme)
 	Expect(err).NotTo(HaveOccurred())
 
 	// +kubebuilder:scaffold:scheme
@@ -96,7 +99,9 @@ var _ = BeforeSuite(func() {
 	})
 	Expect(err).NotTo(HaveOccurred())
 	Expect((&BoxPolicyReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme()}).SetupWithManager(mgr)).To(Succeed())
-	Expect((&BoxReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme(), RuntimeImage: testRuntimeImage, Fetch: fetchFake}).
+	boxes := &BoxReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme(), RuntimeImage: testRuntimeImage, Fetch: fetchFake}
+	Expect(boxes.SetupWithManager(mgr)).To(Succeed())
+	Expect((&BoxTestReconciler{Client: mgr.GetClient(), Scheme: mgr.GetScheme(), Boxes: boxes, Evidence: evidenceFake}).
 		SetupWithManager(mgr)).To(Succeed())
 	go func() {
 		defer GinkgoRecover()
