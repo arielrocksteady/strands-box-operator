@@ -26,6 +26,12 @@ import (
 	boxv1alpha1 "github.com/strands-agents/box/operator/api/v1alpha1"
 )
 
+const (
+	meshVolume         = "mesh"
+	variablesChanged   = "the variables of the container box"
+	mountsOfBoxChanged = "the mounts of the container box"
+)
+
 func TestPodDifferences(t *testing.T) {
 	reconciler := &BoxReconciler{RuntimeImage: testRuntimeImage, AppArmor: &corev1.AppArmorProfile{Type: corev1.AppArmorProfileTypeUnconfined}}
 	box := &boxv1alpha1.Box{
@@ -44,21 +50,44 @@ func TestPodDifferences(t *testing.T) {
 		{"a container of the cluster that mounts nothing of Box", func(pod *corev1.PodSpec) {
 			pod.Containers = append(pod.Containers, sidecar)
 			pod.InitContainers = append(pod.InitContainers, sidecar)
-			pod.Volumes = append(pod.Volumes, corev1.Volume{Name: "mesh"})
+			pod.Volumes = append(pod.Volumes, corev1.Volume{Name: meshVolume})
 		}, ""},
-		{"a variable on the box container", func(pod *corev1.PodSpec) {
-			pod.Containers[0].Env = append(pod.Containers[0].Env, corev1.EnvVar{Name: trustEnv, Value: "/tmp/ca.pem"})
-		}, "the variables of the container box"},
+		{"what a cloud identity webhook adds", func(pod *corev1.PodSpec) {
+			pod.Volumes = append(pod.Volumes, corev1.Volume{Name: "aws-iam-token"})
+			pod.Containers[0].Env = append(pod.Containers[0].Env,
+				corev1.EnvVar{Name: "AWS_ROLE_ARN", Value: "arn:aws:iam::111122223333:role/agent"},
+				corev1.EnvVar{Name: "AWS_WEB_IDENTITY_TOKEN_FILE", Value: "/var/run/secrets/eks.amazonaws.com/serviceaccount/token"})
+			pod.Containers[0].VolumeMounts = append(pod.Containers[0].VolumeMounts, corev1.VolumeMount{
+				Name: "aws-iam-token", MountPath: "/var/run/secrets/eks.amazonaws.com/serviceaccount", ReadOnly: true})
+		}, ""},
 		{"variables from another object", func(pod *corev1.PodSpec) {
 			pod.Containers[0].EnvFrom = []corev1.EnvFromSource{{ConfigMapRef: &corev1.ConfigMapEnvSource{}}}
-		}, "the variables of the container box"},
+		}, ""},
+		{"another value for a variable of the operator", func(pod *corev1.PodSpec) {
+			pod.Containers[0].Env[0].Value += "x"
+		}, variablesChanged},
+		{"a later variable that overrides one of the operator", func(pod *corev1.PodSpec) {
+			pod.Containers[0].Env = append(pod.Containers[0].Env, corev1.EnvVar{Name: pod.Containers[0].Env[0].Name, Value: "other"})
+		}, variablesChanged},
+		{"no variable of the operator", func(pod *corev1.PodSpec) { pod.Containers[0].Env = nil },
+			variablesChanged},
 		{"another command", func(pod *corev1.PodSpec) { pod.Containers[0].Command = []string{agentCommand} },
 			"the command of the container box"},
 		{"another image", func(pod *corev1.PodSpec) { pod.Containers[0].Image = "example.com/other:1" },
 			"the image of the container box"},
-		{"one more mount", func(pod *corev1.PodSpec) {
-			pod.Containers[0].VolumeMounts = append(pod.Containers[0].VolumeMounts, corev1.VolumeMount{Name: "mesh", MountPath: "/mesh"})
-		}, "the mounts of the container box"},
+		{"one more mount of a volume of the operator", func(pod *corev1.PodSpec) {
+			pod.Containers[0].VolumeMounts = append(pod.Containers[0].VolumeMounts, corev1.VolumeMount{Name: runtimeVolume, MountPath: "/mesh"})
+		}, mountsOfBoxChanged},
+		{"one more mount inside a path of the operator", func(pod *corev1.PodSpec) {
+			inside := pod.Containers[0].VolumeMounts[0].MountPath + "/other"
+			pod.Containers[0].VolumeMounts = append(pod.Containers[0].VolumeMounts, corev1.VolumeMount{Name: meshVolume, MountPath: inside})
+		}, mountsOfBoxChanged},
+		{"one more mount over the paths of the operator", func(pod *corev1.PodSpec) {
+			pod.Containers[0].VolumeMounts = append(pod.Containers[0].VolumeMounts, corev1.VolumeMount{Name: meshVolume, MountPath: "/"})
+		}, mountsOfBoxChanged},
+		{"a mount of the operator that is now writable", func(pod *corev1.PodSpec) {
+			pod.Containers[0].VolumeMounts[0].ReadOnly = !pod.Containers[0].VolumeMounts[0].ReadOnly
+		}, mountsOfBoxChanged},
 		{"a privileged box container", func(pod *corev1.PodSpec) { pod.Containers[0].SecurityContext.Privileged = new(true) },
 			"the security settings of the container box"},
 		{"another policy file", func(pod *corev1.PodSpec) {

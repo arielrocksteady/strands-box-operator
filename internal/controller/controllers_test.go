@@ -447,7 +447,7 @@ var _ = Describe("Box controller", func() {
 			template.Spec.Volumes = append(template.Spec.Volumes, corev1.Volume{Name: claim.Name,
 				VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
 		}
-		template.Spec.Containers[0].Env = append(template.Spec.Containers[0].Env, corev1.EnvVar{Name: trustEnv, Value: "/tmp/other.pem"})
+		template.Spec.Containers[0].Env[0].Value = "/tmp/other"
 		pod := &corev1.Pod{
 			ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: "agent-0", Labels: template.Labels, Annotations: template.Annotations},
 			Spec:       template.Spec,

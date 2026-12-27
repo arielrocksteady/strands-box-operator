@@ -177,7 +177,7 @@ func podDifferences(pod *corev1.Pod, wanted *corev1.PodSpec) []string {
 				differences = append(differences, "the "+kind+" "+asked[i].Name+" is absent")
 				continue
 			}
-			for _, part := range containerDifferences(&stored[at], &asked[i]) {
+			for _, part := range containerDifferences(&stored[at], &asked[i], own) {
 				differences = append(differences, part+" of the "+kind+" "+asked[i].Name)
 			}
 		}
@@ -200,7 +200,9 @@ func podDifferences(pod *corev1.Pod, wanted *corev1.PodSpec) []string {
 	return differences
 }
 
-func containerDifferences(stored, asked *corev1.Container) []string {
+// containerDifferences accepts what a cluster adds to a container, such as the variables and the
+// token mount of a cloud identity webhook. It reports a change of what the operator wrote.
+func containerDifferences(stored, asked *corev1.Container, own map[string]bool) []string {
 	var parts []string
 	if stored.Image != asked.Image {
 		parts = append(parts, "the image")
@@ -208,24 +210,56 @@ func containerDifferences(stored, asked *corev1.Container) []string {
 	if !slices.Equal(stored.Command, asked.Command) || !slices.Equal(stored.Args, asked.Args) {
 		parts = append(parts, "the command")
 	}
-	if !apiequality.Semantic.DeepEqual(stored.Env, asked.Env) || len(stored.EnvFrom) > 0 {
+	// The last variable of a name is the one that the container gets.
+	last := map[string]corev1.EnvVar{}
+	for _, variable := range stored.Env {
+		last[variable.Name] = variable
+	}
+	if slices.ContainsFunc(asked.Env, func(variable corev1.EnvVar) bool {
+		got, found := last[variable.Name]
+		return !found || !apiequality.Semantic.DeepEqual(got, variable)
+	}) {
 		parts = append(parts, "the variables")
 	}
-	mounts := func(c *corev1.Container) []string {
-		list := make([]string, 0, len(c.VolumeMounts))
-		for _, mount := range c.VolumeMounts {
-			list = append(list, fmt.Sprintf("%s %s %s %t", mount.Name, mount.MountPath, mount.SubPath, mount.ReadOnly))
-		}
-		slices.Sort(list)
-		return list
-	}
-	if !slices.Equal(mounts(stored), mounts(asked)) || len(stored.VolumeDevices) > 0 {
+	if mountsChanged(stored.VolumeMounts, asked.VolumeMounts, own) || len(stored.VolumeDevices) > 0 {
 		parts = append(parts, "the mounts")
 	}
 	if !apiequality.Semantic.DeepEqual(stored.SecurityContext, asked.SecurityContext) {
 		parts = append(parts, "the security settings")
 	}
 	return parts
+}
+
+// mountsChanged is true when a mount of the operator is absent or different, and when one more
+// mount uses a volume of the operator or a path that the operator mounts.
+func mountsChanged(stored, asked []corev1.VolumeMount, own map[string]bool) bool {
+	within := func(path, parent string) bool {
+		return path == parent || strings.HasPrefix(path, strings.TrimSuffix(parent, "/")+"/")
+	}
+	for i := range asked {
+		if !slices.ContainsFunc(stored, func(mount corev1.VolumeMount) bool {
+			return apiequality.Semantic.DeepEqual(mount, asked[i])
+		}) {
+			return true
+		}
+	}
+	for i := range stored {
+		added := &stored[i]
+		if slices.ContainsFunc(asked, func(mount corev1.VolumeMount) bool {
+			return apiequality.Semantic.DeepEqual(mount, *added)
+		}) {
+			continue
+		}
+		if own[added.Name] {
+			return true
+		}
+		for j := range asked {
+			if within(added.MountPath, asked[j].MountPath) || within(asked[j].MountPath, added.MountPath) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // changedSandboxSettings names each required sandbox setting that a stored pod lost. Admission

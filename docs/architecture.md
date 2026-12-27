@@ -233,13 +233,18 @@ changes which certificates Box trusts. The operator does two things:
   templates, so the operator keeps those three fields.
 - **It does not report Ready for a pod that it did not ask for.** Before the operator reads the
   policy digest, it compares the running pod with the pod that it builds: the box container and
-  the init containers (image, command, environment, mounts, security context), the sources of the
-  operator's volumes, other containers that mount those volumes, the host namespaces, the service
-  account token setting and ephemeral containers. A difference gives `Ready=False`, reason
-  `PodChanged`, phase `Degraded`, and the message names each difference.
+  the init containers (image, command, the variables and the mounts that the operator wrote,
+  security context), the sources of the operator's volumes, other containers that mount those
+  volumes, the host namespaces, the service account token setting and ephemeral containers. A
+  difference gives `Ready=False`, reason `PodChanged`, phase `Degraded`, and the message names
+  each difference.
 
-The comparison ignores what an admission webhook can add outside these fields, such as a sidecar
-that mounts none of the operator's volumes.
+The comparison accepts what a cluster adds to a pod. An admission webhook can add a sidecar that
+mounts none of the operator's volumes, and it can add variables, volumes and mounts to the box
+container, as the identity webhook of a cloud does for a service account with a role. These are
+not accepted: another value for a variable of the operator, a later variable of the same name,
+one more mount of a volume of the operator, and one more mount at, inside or over a path that the
+operator mounts.
 
 ## The report
 
