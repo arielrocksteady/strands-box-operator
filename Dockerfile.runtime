@@ -1,0 +1,50 @@
+# The Box runtime image: the launcher and the Box helpers, built from a pinned Box commit, and the
+# boxlet helper, under /opt/box. The operator copies /opt/box into each Box pod.
+# The Rust programs are built on the base image, so they need no newer glibc than the base image has.
+ARG GO_IMAGE=golang:1.26@sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1bcd4b0f3
+ARG RUST_IMAGE=rust:1.98.1@sha256:a8a5f0a1e5fe7dfe1d352591e4a1c7dd2c08fd70475cae872cf3458ba0df0546
+ARG BASE_IMAGE=amazonlinux:2023@sha256:420626b3a88df1e5f87b9edb925aabe5ba35d1637b7ada340221f84895b61586
+
+FROM ${RUST_IMAGE} AS rust
+
+FROM ${GO_IMAGE} AS boxlet
+ARG TARGETOS
+ARG TARGETARCH
+WORKDIR /workspace
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o boxlet ./cmd/boxlet
+
+FROM ${BASE_IMAGE} AS core
+# Change the commit and the toolchain image together: the toolchain is the one in rust-toolchain.toml of that commit.
+ARG BOX_REPO=https://github.com/strands-agents/box.git
+ARG BOX_REF=4d7de459c128d26e4f94445b7cf9f8ed9c0af831
+RUN dnf install -y gcc git && dnf clean all
+COPY --from=rust /usr/local/rustup /usr/local/rustup
+COPY --from=rust /usr/local/cargo /usr/local/cargo
+ENV RUSTUP_HOME=/usr/local/rustup CARGO_HOME=/usr/local/cargo PATH=/usr/local/cargo/bin:$PATH
+WORKDIR /src
+RUN git init -q . && git fetch -q --depth 1 "${BOX_REPO}" "${BOX_REF}" && git checkout -q FETCH_HEAD \
+    && test "$(git rev-parse HEAD)" = "${BOX_REF}"
+# The launcher joins the Box workspace, so it builds with the dependency versions that Box locks.
+COPY launcher/ crates/box-launcher/
+RUN sed -i 's|^    "crates/box",$|    "crates/box",\n    "crates/box-launcher",|' Cargo.toml \
+    && grep -q '"crates/box-launcher"' Cargo.toml
+RUN --mount=type=cache,target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,target=/src/target,sharing=locked \
+    set -eu; \
+    cargo build --release -p box-launcher -p strands-box -p strands-box-containment \
+      --bin box-launcher --bin strands-box-sock-alias --bin strands-box-contain-trampoline; \
+    mkdir -p /opt/box; \
+    cp target/release/box-launcher target/release/strands-box-sock-alias target/release/strands-box-contain-trampoline /opt/box/; \
+    strip /opt/box/*; \
+    chmod 0555 /opt/box/*
+
+FROM ${BASE_IMAGE}
+COPY --from=core /opt/box/ /opt/box/
+COPY --from=boxlet --chmod=0555 /workspace/boxlet /opt/box/boxlet
+# Box Core reads the home of its user from the passwd database.
+RUN echo 'box:x:991:991:Box:/home/box:/sbin/nologin' >> /etc/passwd && echo 'box:x:991:' >> /etc/group
+USER 991:991
+ENTRYPOINT ["/opt/box/boxlet"]

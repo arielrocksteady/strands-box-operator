@@ -1,0 +1,6 @@
+## Append samples of your project ##
+resources:
+- strands_v1alpha1_boxpolicy.yaml
+- strands_v1alpha1_box.yaml
+# The guard is not in this list: apply strands_v1alpha1_guard.yaml to see it reach the running agent.
+# +kubebuilder:scaffold:manifestskustomizesamples

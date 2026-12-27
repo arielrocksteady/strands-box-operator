@@ -1,0 +1,247 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
+
+	boxv1alpha1 "github.com/strands-agents/box/operator/api/v1alpha1"
+)
+
+const (
+	requeueSoon = 2 * time.Second
+
+	// ReportInterval is how often the operator writes each BoxReport again. A reader treats an
+	// older report as stale.
+	ReportInterval = 5 * time.Minute
+
+	homeVolume    = "home"
+	passwdVolume  = "box-etc"
+	runtimeVolume = "box-runtime"
+	configVolume  = "box-config"
+
+	// ManagedByLabel selects every object the operator creates. The manager cache holds only these.
+	ManagedByLabel = "app.kubernetes.io/managed-by"
+	ManagedByValue = "box-operator"
+
+	BoxLabel = "strands.example.com/box"
+
+	// PolicyDigestAnnotation is set on the running pod after each policy change. The kubelet then
+	// syncs the mounted policy file at once and does not wait for its next period.
+	PolicyDigestAnnotation = "strands.example.com/policy-digest"
+	ConfigHashAnnotation   = "strands.example.com/config-hash"
+	specHashAnnotation     = "strands.example.com/spec-hash"
+
+	// NamespaceNameLabel is the only label a guard selects namespaces by.
+	NamespaceNameLabel = "kubernetes.io/metadata.name"
+
+	WorkloadStatefulSet = "statefulset"
+	WorkloadSandbox     = "sandbox"
+
+	AppArmorUnconfined     = "Unconfined"
+	AppArmorRuntimeDefault = "RuntimeDefault"
+	appArmorLocalhost      = "localhost/"
+
+	boxContainerName = "box"
+
+	// The user and group that run Box and the workload. The upstream EKS example uses the same IDs.
+	sandboxUID int64 = 991
+	sandboxGID int64 = 991
+)
+
+var defaultVolumeSize = resource.MustParse("1Gi")
+
+// ParseAppArmorProfile reads the operator setting: Unconfined, RuntimeDefault or localhost/<name>.
+func ParseAppArmorProfile(value string) (*corev1.AppArmorProfile, error) {
+	switch {
+	case value == AppArmorUnconfined:
+		return &corev1.AppArmorProfile{Type: corev1.AppArmorProfileTypeUnconfined}, nil
+	case value == AppArmorRuntimeDefault:
+		return &corev1.AppArmorProfile{Type: corev1.AppArmorProfileTypeRuntimeDefault}, nil
+	case strings.HasPrefix(value, appArmorLocalhost) && len(value) > len(appArmorLocalhost):
+		return &corev1.AppArmorProfile{
+			Type:             corev1.AppArmorProfileTypeLocalhost,
+			LocalhostProfile: new(strings.TrimPrefix(value, appArmorLocalhost)),
+		}, nil
+	}
+	return nil, fmt.Errorf("AppArmor profile %q is not Unconfined, RuntimeDefault or localhost/<name>", value)
+}
+
+// sandboxPodSecurity applies the pod settings that Box needs to build its sandbox: a pod user
+// namespace, so that the capabilities Box uses during setup hold only inside it.
+func sandboxPodSecurity(pod *corev1.PodSpec) {
+	pod.HostUsers = new(false)
+	pod.AutomountServiceAccountToken = new(false)
+	pod.SecurityContext = &corev1.PodSecurityContext{
+		RunAsNonRoot: new(true),
+		RunAsUser:    new(sandboxUID),
+		RunAsGroup:   new(sandboxGID),
+		FSGroup:      new(sandboxGID),
+	}
+}
+
+// sandboxContainerSecurity returns the container settings that Box needs. The outer seccomp
+// profile and the /proc mask are relaxed because Box creates namespaces and mounts a fresh /proc.
+// Box then installs its own seccomp filter and drops every capability before the workload runs.
+func sandboxContainerSecurity(appArmor *corev1.AppArmorProfile) *corev1.SecurityContext {
+	return &corev1.SecurityContext{
+		RunAsNonRoot:             new(true),
+		RunAsUser:                new(sandboxUID),
+		RunAsGroup:               new(sandboxGID),
+		Privileged:               new(false),
+		AllowPrivilegeEscalation: new(false),
+		Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+		SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeUnconfined},
+		AppArmorProfile:          appArmor,
+		ProcMount:                new(corev1.UnmaskedProcMount),
+	}
+}
+
+// restrictedContainerSecurity is for a container that starts no sandbox.
+func restrictedContainerSecurity() *corev1.SecurityContext {
+	return &corev1.SecurityContext{
+		RunAsNonRoot:             new(true),
+		RunAsUser:                new(sandboxUID),
+		RunAsGroup:               new(sandboxGID),
+		Privileged:               new(false),
+		AllowPrivilegeEscalation: new(false),
+		ReadOnlyRootFilesystem:   new(true),
+		Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"ALL"}},
+		SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+	}
+}
+
+// changedSandboxSettings names each required sandbox setting that a stored pod lost. Admission
+// can change a pod, and Box cannot start its sandbox without these settings.
+func changedSandboxSettings(pod *corev1.Pod) []string {
+	var changed []string
+	if pod.Spec.HostUsers == nil || *pod.Spec.HostUsers {
+		changed = append(changed, "hostUsers is not false")
+	}
+	for i := range pod.Spec.Containers {
+		c := &pod.Spec.Containers[i]
+		if c.Name != boxContainerName {
+			continue
+		}
+		sc := c.SecurityContext
+		if sc == nil || sc.ProcMount == nil || *sc.ProcMount != corev1.UnmaskedProcMount {
+			changed = append(changed, "procMount is not Unmasked")
+		}
+		var seccomp *corev1.SeccompProfile
+		if pod.Spec.SecurityContext != nil {
+			seccomp = pod.Spec.SecurityContext.SeccompProfile
+		}
+		if sc != nil && sc.SeccompProfile != nil {
+			seccomp = sc.SeccompProfile
+		}
+		if seccomp == nil || seccomp.Type != corev1.SeccompProfileTypeUnconfined {
+			changed = append(changed, "seccompProfile.type is not Unconfined")
+		}
+		return changed
+	}
+	return append(changed, "the "+boxContainerName+" container is absent")
+}
+
+func managedLabels(extra map[string]string) map[string]string {
+	out := map[string]string{ManagedByLabel: ManagedByValue}
+	maps.Copy(out, extra)
+	return out
+}
+
+var (
+	policyComment = regexp.MustCompile(`//[^\n]*`)
+	policyString  = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+	permitRule    = regexp.MustCompile(`\bpermit\s*\(`)
+)
+
+// guardProblem says why the operator leaves a guard out of every policy file. A policy with no
+// namespace selector is not a guard and has no problem.
+func guardProblem(policy *boxv1alpha1.BoxPolicy) (reason, message string) {
+	selector := policy.Spec.NamespaceSelector
+	if selector == nil {
+		return "", ""
+	}
+	if _, err := metav1.LabelSelectorAsSelector(selector); err != nil {
+		return boxv1alpha1.BoxPolicyReasonBadSelector, "The namespace selector is not valid: " + err.Error()
+	}
+	for key := range selector.MatchLabels {
+		if key != NamespaceNameLabel {
+			return boxv1alpha1.BoxPolicyReasonBadSelector, selectorKeyMessage(key)
+		}
+	}
+	for _, expression := range selector.MatchExpressions {
+		if expression.Key != NamespaceNameLabel {
+			return boxv1alpha1.BoxPolicyReasonBadSelector, selectorKeyMessage(expression.Key)
+		}
+	}
+	text := policyString.ReplaceAllString(policyComment.ReplaceAllString(policy.Spec.Policy, ""), `""`)
+	if permitRule.MatchString(text) {
+		return boxv1alpha1.BoxPolicyReasonGuardPermits,
+			"A guard can only forbid. This policy has a permit rule, so no agent gets it."
+	}
+	return "", ""
+}
+
+func selectorKeyMessage(key string) string {
+	return fmt.Sprintf("A guard selects namespaces by the %s label only, and this selector uses %q.", NamespaceNameLabel, key)
+}
+
+// guards returns the guards that apply to a Box, sorted by name.
+func guards(policies []boxv1alpha1.BoxPolicy, box *boxv1alpha1.Box) []*boxv1alpha1.BoxPolicy {
+	namespace := labels.Set{NamespaceNameLabel: box.Namespace}
+	var out []*boxv1alpha1.BoxPolicy
+	for i := range policies {
+		policy := &policies[i]
+		if policy.Spec.NamespaceSelector == nil || policy.DeletionTimestamp != nil {
+			continue
+		}
+		if reason, _ := guardProblem(policy); reason != "" {
+			continue
+		}
+		selector, _ := metav1.LabelSelectorAsSelector(policy.Spec.NamespaceSelector)
+		if !selector.Matches(namespace) || exempt(policy, box) {
+			continue
+		}
+		out = append(out, policy)
+	}
+	slices.SortFunc(out, func(a, b *boxv1alpha1.BoxPolicy) int { return strings.Compare(a.Name, b.Name) })
+	return out
+}
+
+func exempt(policy *boxv1alpha1.BoxPolicy, box *boxv1alpha1.Box) bool {
+	for _, ref := range policy.Spec.ExemptBoxes {
+		if ref.Namespace == box.Namespace && ref.Name == box.Name {
+			return true
+		}
+	}
+	return false
+}
+
+// ReportName is the name of the BoxReport of a Box.
+func ReportName(namespace, name string) string {
+	return namespace + "." + name
+}

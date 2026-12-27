@@ -1,0 +1,220 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+	http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+package v1alpha1
+
+import (
+	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+)
+
+const (
+	// BoxConditionReady is True when the agent runs inside its sandbox.
+	BoxConditionReady = "Ready"
+	// BoxConditionPolicyLoaded is True when the running box says it loaded the policy file the operator wrote.
+	BoxConditionPolicyLoaded = "PolicyLoaded"
+	// BoxConditionSandboxSettingsPreserved is False when the cluster changed a pod setting that the sandbox needs.
+	BoxConditionSandboxSettingsPreserved = "SandboxSettingsPreserved"
+
+	// BoxReasonConfigInvalid means the operator refused to render a configuration from the spec.
+	BoxReasonConfigInvalid = "ConfigInvalid"
+	// BoxReasonWorkloadMissing means the cluster has no kind for the chosen workload, such as Sandbox.
+	BoxReasonWorkloadMissing = "WorkloadKindMissing"
+	// BoxReasonLoaded means the box recorded the load of the desired policy file.
+	BoxReasonLoaded = "Loaded"
+	// BoxReasonLoading means the box has not yet recorded the load of the desired policy file.
+	BoxReasonLoading = "Loading"
+	// BoxReasonRefused means Box refused the desired policy file and keeps the earlier one.
+	BoxReasonRefused = "Refused"
+	// BoxReasonNoAnswer means the agent's pod did not answer the operator.
+	BoxReasonNoAnswer = "NoAnswer"
+	// BoxReasonSuspended means spec.suspend stopped the agent.
+	BoxReasonSuspended = "Suspended"
+	// BoxReasonRunning means the agent runs.
+	BoxReasonRunning = "Running"
+	// BoxReasonWorkloadNotReady means the pod is not ready.
+	BoxReasonWorkloadNotReady = "WorkloadNotReady"
+	// BoxReasonPreserved means the pod kept each required sandbox setting.
+	BoxReasonPreserved = "Preserved"
+	// BoxReasonChangedByCluster means admission changed or removed a required sandbox setting.
+	BoxReasonChangedByCluster = "ChangedByCluster"
+)
+
+// BoxPhase is a one-word summary of the Box for lists. The conditions hold the detail.
+// +kubebuilder:validation:Enum=Pending;Running;Degraded;Suspended
+type BoxPhase string
+
+const (
+	BoxPhasePending   BoxPhase = "Pending"
+	BoxPhaseRunning   BoxPhase = "Running"
+	BoxPhaseDegraded  BoxPhase = "Degraded"
+	BoxPhaseSuspended BoxPhase = "Suspended"
+)
+
+// EnvVar is one literal environment variable of the agent.
+type EnvVar struct {
+	// +kubebuilder:validation:Pattern=`^[A-Za-z_][A-Za-z0-9_]*$`
+	// +required
+	Name string `json:"name"`
+	// +optional
+	Value string `json:"value,omitempty"`
+}
+
+// AbsolutePath is an absolute path inside the agent's image.
+// +kubebuilder:validation:Pattern=`^/`
+// +kubebuilder:validation:MaxLength=4096
+type AbsolutePath string
+
+// FilesystemSpec lists what the agent can reach beside its workspace. Box Core enforces it.
+type FilesystemSpec struct {
+	// read lists directories the agent can read.
+	// +optional
+	Read []AbsolutePath `json:"read,omitempty"`
+	// write lists directories the agent can read and write.
+	// +optional
+	Write []AbsolutePath `json:"write,omitempty"`
+	// exec lists files and directories the agent can execute. Compiled modules need it.
+	// +optional
+	Exec []AbsolutePath `json:"exec,omitempty"`
+	// deny lists paths the agent can never reach.
+	// +optional
+	Deny []AbsolutePath `json:"deny,omitempty"`
+}
+
+// VolumeSpec describes the storage of one Box directory.
+type VolumeSpec struct {
+	// ephemeral uses the node's scratch space. The data ends with the pod.
+	// +optional
+	Ephemeral bool `json:"ephemeral,omitempty"`
+	// size of the volume. The operator uses 1Gi when it is not set.
+	// +optional
+	Size *resource.Quantity `json:"size,omitempty"`
+	// +optional
+	StorageClassName *string `json:"storageClassName,omitempty"`
+}
+
+// PolicyReference names the BoxPolicy that holds the agent's own policy.
+type PolicyReference struct {
+	// +kubebuilder:validation:MinLength=1
+	// +required
+	Name string `json:"name"`
+}
+
+// BoxSpec is one agent.
+type BoxSpec struct {
+	// image holds the agent. It needs no Box binary: the operator adds Box to the pod.
+	// +kubebuilder:validation:MinLength=1
+	// +required
+	Image string `json:"image"`
+	// +optional
+	ImagePullPolicy corev1.PullPolicy `json:"imagePullPolicy,omitempty"`
+	// +optional
+	ImagePullSecrets []corev1.LocalObjectReference `json:"imagePullSecrets,omitempty"`
+
+	// command starts the agent inside the sandbox. The operator keeps it out of the pod spec.
+	// +kubebuilder:validation:MinItems=1
+	// +required
+	Command []string `json:"command"`
+
+	// env is given to the agent. Variables of the pod and of the image do not reach it.
+	// +optional
+	Env []EnvVar `json:"env,omitempty"`
+
+	// +optional
+	Filesystem FilesystemSpec `json:"filesystem,omitzero"`
+
+	// policyRef names the agent's own BoxPolicy. Every guard that selects the namespace applies
+	// too, also when policyRef is not set or names no object.
+	// +optional
+	PolicyRef *PolicyReference `json:"policyRef,omitempty"`
+
+	// state stores the box's own data. The agent cannot reach it.
+	// +optional
+	State VolumeSpec `json:"state,omitzero"`
+	// workspace is the agent's working directory. It is ephemeral when not set.
+	// +optional
+	Workspace *VolumeSpec `json:"workspace,omitempty"`
+
+	// +optional
+	Resources corev1.ResourceRequirements `json:"resources,omitzero"`
+	// +optional
+	NodeSelector map[string]string `json:"nodeSelector,omitempty"`
+	// +optional
+	Tolerations []corev1.Toleration `json:"tolerations,omitempty"`
+
+	// suspend stops the agent and keeps its storage.
+	// +optional
+	Suspend bool `json:"suspend,omitempty"`
+}
+
+// BoxStatus is what the operator saw. The BoxReport holds what the box says it loaded.
+type BoxStatus struct {
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration,omitempty"`
+	// +optional
+	Phase BoxPhase `json:"phase,omitempty"`
+	// workload is the object that runs the pod: a StatefulSet or a Sandbox.
+	// +optional
+	Workload *corev1.TypedLocalObjectReference `json:"workload,omitempty"`
+	// desiredDigest is the SHA-256 of the policy file the operator wrote for the agent.
+	// +optional
+	DesiredDigest string `json:"desiredDigest,omitempty"`
+	// loadedDigest is the SHA-256 of the policy file the running box says it loaded.
+	// +optional
+	LoadedDigest string `json:"loadedDigest,omitempty"`
+	// +listType=map
+	// +listMapKey=type
+	// +optional
+	Conditions []metav1.Condition `json:"conditions,omitempty"`
+}
+
+// +kubebuilder:object:root=true
+// +kubebuilder:subresource:status
+// +kubebuilder:printcolumn:name="Phase",type=string,JSONPath=`.status.phase`
+// +kubebuilder:printcolumn:name="Policy",type=string,JSONPath=`.spec.policyRef.name`
+// +kubebuilder:printcolumn:name="Loaded",type=string,JSONPath=`.status.conditions[?(@.type=="PolicyLoaded")].status`
+// +kubebuilder:printcolumn:name="Age",type=date,JSONPath=`.metadata.creationTimestamp`
+
+// Box is one sandboxed agent.
+type Box struct {
+	metav1.TypeMeta `json:",inline"`
+
+	// +optional
+	metav1.ObjectMeta `json:"metadata,omitzero"`
+
+	// +required
+	Spec BoxSpec `json:"spec"`
+
+	// +optional
+	Status BoxStatus `json:"status,omitzero"`
+}
+
+// +kubebuilder:object:root=true
+
+// BoxList contains a list of Box.
+type BoxList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitzero"`
+	Items           []Box `json:"items"`
+}
+
+func init() {
+	SchemeBuilder.Register(func(s *runtime.Scheme) error {
+		s.AddKnownTypes(SchemeGroupVersion, &Box{}, &BoxList{})
+		return nil
+	})
+}

@@ -1,0 +1,19 @@
+# The own policy of an agent: a Box names it in spec.policyRef. It has no namespaceSelector.
+apiVersion: strands.example.com/v1alpha1
+kind: BoxPolicy
+metadata:
+  name: agent-web
+spec:
+  policy: |
+    @id("shell_commands")
+    permit (principal, action == Box::Action::"shell:exec", resource);
+
+    @id("dev_null")
+    permit (principal, action in [Box::Action::"fs:read", Box::Action::"fs:write"], resource)
+    when { context.input.path == "/dev/null" };
+
+    @id("web_connect")
+    permit (principal, action == Box::Action::"net:connect", resource);
+
+    @id("web_request")
+    permit (principal, action == Box::Action::"http:request", resource);

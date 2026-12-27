@@ -1,0 +1,44 @@
+# What a person needs to use every page of the console. The chart binds it to no one: bind it to
+# the people who manage Boxes, or bind a smaller role. The gateway adds no access of its own.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: gateway-user-role
+  labels:
+    app.kubernetes.io/name: box-operator
+    app.kubernetes.io/component: gateway
+rules:
+- apiGroups:
+  - strands.example.com
+  resources:
+  - boxes
+  - boxpolicies
+  verbs:
+  - get
+  - list
+  - create
+  - update
+  - patch
+  - delete
+- apiGroups:
+  - strands.example.com
+  resources:
+  - boxreports
+  verbs:
+  - get
+  - list
+- apiGroups:
+  - ""
+  resources:
+  - namespaces
+  - pods
+  - events
+  verbs:
+  - list
+- apiGroups:
+  - ""
+  resources:
+  - pods/log
+  - configmaps
+  verbs:
+  - get

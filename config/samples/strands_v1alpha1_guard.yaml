@@ -1,0 +1,27 @@
+# A guard: it reaches every agent of the namespaces it selects, whatever policy the agent names,
+# and it can only forbid. This one approves a single site.
+apiVersion: strands.example.com/v1alpha1
+kind: BoxPolicy
+metadata:
+  name: egress-guard
+spec:
+  namespaceSelector:
+    matchExpressions:
+      - key: kubernetes.io/metadata.name
+        operator: In
+        values:
+          - agents
+  policy: |
+    @id("guard_connect")
+    @description("This destination is not approved.")
+    forbid (principal, action == Box::Action::"net:connect", resource)
+    unless {
+      context.input.host == "pypi.org" && context.input.port == 443
+    };
+
+    @id("guard_http")
+    @description("This request is not approved.")
+    forbid (principal, action == Box::Action::"http:request", resource)
+    unless {
+      context.input.host == "pypi.org" && context.input.port == 443
+    };

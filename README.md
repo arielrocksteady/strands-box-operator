@@ -1,0 +1,199 @@
+# Box operator
+
+A Kubernetes operator for [Strands Box](https://github.com/strands-agents/box). It runs agents in
+a Box, gives each agent one policy file, changes that file while the agent runs, and reports the
+policy that each running box loaded.
+
+- **`Box`** runs one agent from any image. The image holds no Box binary.
+- **`BoxPolicy`** is a cluster-wide policy. A Box names its own policy. A policy with a
+  `namespaceSelector` is a guard: it reaches every agent of the namespaces it selects and can only
+  forbid.
+- **`BoxReport`** is written by the operator for each running Box. It names the policies the box
+  says it loaded, with their digests.
+- **`box-gateway`** is a web console and an HTTP API to manage all three.
+
+[docs/architecture.md](docs/architecture.md) is the source of truth for the design.
+
+## How a policy change works
+
+1. Someone creates, changes or deletes a `BoxPolicy`.
+2. The operator composes the policy file of each Box it reaches: the Box's own policy, then the
+   guards of its namespace by name.
+3. The launcher in the pod asks Box to reload the file. The agent does not restart.
+4. When Box refuses the file, the earlier policy stays active and the Box says why in its status.
+5. The operator reads what the box recorded and writes the `BoxReport`.
+
+On the validated configuration a guard reached a running agent in less than two seconds.
+
+## Requirements
+
+- Kubernetes 1.33 or newer, with user namespaces for pods and the `ProcMountType` feature.
+- Namespaces for agents with the Pod Security level `privileged`.
+- Agent images with glibc 2.34 or newer.
+- Optional: [Agent Sandbox](https://github.com/kubernetes-sigs/agent-sandbox) v1.0.15 or newer, to
+  run each Box in a `Sandbox` in place of a StatefulSet.
+
+## Run the demo on your machine
+
+One command runs the operator, the console and [Strands Fleet](https://github.com/boxfleet/fleet) on
+a local kind cluster. You need Docker, kind, kubectl, helm and a clone of Strands Fleet on its
+`box-operator` branch.
+
+```sh
+FLEET_DIR=../fleet hack/demo.sh   # creates the kind cluster box-operator-demo, builds and installs
+hack/demo.sh open                 # in another terminal: the console at http://localhost:8080
+```
+
+The script prints a sign-in token. The first build of the runtime image compiles Box and takes
+several minutes. `hack/demo.sh token` prints a new token and `hack/demo.sh delete` deletes the
+cluster. The script keeps the cluster credentials in `bin/demo.kubeconfig` and does not read or change
+your kubectl config. To use kubectl on the demo cluster: `KUBECONFIG=bin/demo.kubeconfig kubectl ...`.
+
+## Install
+
+Build the two images and push them to your registry:
+
+```sh
+make docker-build docker-push IMG=<registry>/box-operator:<tag>
+make docker-build-runtime RUNTIME_IMG=<registry>/box-runtime:<tag>
+docker push <registry>/box-runtime:<tag>
+```
+
+Install the chart. Pin the runtime image by digest in production:
+
+```sh
+helm upgrade --install box-operator dist/chart \
+  --namespace box-operator-system --create-namespace \
+  --set manager.image.repository=<registry>/box-operator \
+  --set manager.image.tag=<tag> \
+  --set 'manager.env[0].name=BOX_RUNTIME_IMAGE' \
+  --set 'manager.env[0].value=<registry>/box-runtime@sha256:<digest>'
+```
+
+Operator settings, as `manager.args`:
+
+| Flag | Default | Meaning |
+| --- | --- | --- |
+| `--workload-mode` | `statefulset` | `sandbox` runs each Box in a `Sandbox` of Agent Sandbox |
+| `--apparmor-profile` | `Unconfined` | `Unconfined`, `RuntimeDefault` or `localhost/<name>` |
+| `--telemetry-endpoint` | none | An OTLP/HTTP address that every Box also sends its records to. Also `BOX_TELEMETRY_ENDPOINT` |
+| `--telemetry-header` | none | A `name=value` header for that address. Repeat it for more. A value can hold `{box}` and `{namespace}` |
+
+With these two settings a dashboard such as Strands Fleet shows the agents and their decisions.
+See [Telemetry target](docs/architecture.md#telemetry-target).
+
+## Try it
+
+```sh
+kubectl apply -f config/samples/strands_v1alpha1_boxpolicy.yaml
+kubectl apply -f config/samples/strands_v1alpha1_box.yaml
+kubectl -n agents get box agent-a
+kubectl -n agents logs agent-a-0 -c box -f
+```
+
+The agent reaches two sites:
+
+```text
+SITE example.com REACHED
+SITE pypi.org REACHED
+```
+
+Apply the guard. It approves one site for every agent of the namespace:
+
+```sh
+kubectl apply -f config/samples/strands_v1alpha1_guard.yaml
+```
+
+A few seconds later, in the same pod:
+
+```text
+SITE example.com BLOCKED
+SITE pypi.org REACHED
+```
+
+The report names both policies:
+
+```sh
+kubectl get boxreport agents.agent-a -o yaml
+```
+
+Delete the guard, and the agent reaches both sites again:
+
+```sh
+kubectl delete boxpolicy egress-guard
+```
+
+## The console
+
+```sh
+kubectl -n box-operator-system port-forward service/box-operator-gateway 8080:80
+```
+
+Open <http://localhost:8080> and sign in with a Kubernetes token. The gateway keeps no credential:
+each action runs with your token. The chart holds the `ClusterRole` `box-operator-gateway-user-role`
+with the access the console uses. Bind it to the people who manage Boxes, for example:
+
+```sh
+kubectl create serviceaccount box-admin -n box-operator-system
+kubectl create clusterrolebinding box-admin \
+  --clusterrole=box-operator-gateway-user-role \
+  --serviceaccount=box-operator-system:box-admin
+kubectl create token box-admin -n box-operator-system
+```
+
+In the console you can, with forms and clicks:
+
+- create a Box or a policy;
+- give an agent a policy, or give one policy to several agents;
+- see every policy on an agent, its own and the guards of its namespace;
+- add a guard to a namespace, and make a guard skip one agent;
+- allow or block a site in a policy.
+
+YAML stays for the fields that the forms do not show.
+
+### Strands Fleet in the same console
+
+The gateway can serve a [Strands Fleet](docs/architecture.md#strands-fleet-behind-the-gateway) hub
+under `/fleet/`, so one address and one sign-in give the live view and the management pages. Set
+the gateway arguments in the chart:
+
+```yaml
+gateway:
+  args:
+    - --fleet-url=http://fleet-hub.fleet.svc:4319
+    - --fleet-policy=fleet
+```
+
+A person reads Fleet when the cluster lets their token `get` the `BoxPolicy` of `--fleet-policy`,
+and changes the policy from Fleet when it lets them `patch` it.
+
+## Develop
+
+```sh
+make test        # unit tests and controller tests against a local API server
+make test-e2e    # builds both images, creates a Kind cluster and runs the acceptance test
+make helm-chart  # regenerates dist/chart after a change under config/ (needs kubebuilder)
+make lint
+```
+
+`make test-e2e` writes the cluster credentials to `bin/e2e.kubeconfig` and names its own context
+on every command. It does not read or change your kubectl context.
+
+The project follows the [Kubebuilder](https://book.kubebuilder.io/) layout:
+
+| Path | Content |
+| --- | --- |
+| `api/v1alpha1` | The `Box`, `BoxPolicy` and `BoxReport` types |
+| `internal/controller` | The two reconcilers, the readiness check and the report collector |
+| `internal/boxconfig` | Composes the policy file and renders `box.toml` |
+| `internal/records` | Reads the control records of a box |
+| `internal/gateway`, `cmd/gateway` | The console and its API |
+| `internal/boxlet`, `cmd/boxlet` | The in-pod helper: install, passwd |
+| `launcher` | The Rust launcher: starts Box through its library and reloads its policy |
+| `Dockerfile.runtime` | The runtime image: the launcher and the Box helpers from one pinned Box commit |
+| `dist/chart` | The Helm chart |
+| `test/e2e` | The acceptance test |
+
+## License
+
+Apache-2.0.

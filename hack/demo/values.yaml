@@ -1,0 +1,18 @@
+manager:
+  image:
+    repository: example.com/box-operator
+    tag: demo
+  env:
+    - name: BOX_RUNTIME_IMAGE
+      value: example.com/box-runtime:demo
+  args:
+    - --leader-elect
+    - --workload-mode=statefulset
+    - --apparmor-profile=Unconfined
+    - --telemetry-endpoint=http://fleet-hub.fleet.svc:4318
+    - --telemetry-header=x-fleet-box={box}
+    - --telemetry-header=x-fleet-group={namespace}
+gateway:
+  args:
+    - --fleet-url=http://fleet-hub.fleet.svc:4319
+    - --fleet-policy=fleet

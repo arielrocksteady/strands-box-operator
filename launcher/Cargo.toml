@@ -1,0 +1,17 @@
+# Built as a member of the Strands Box workspace at a pinned commit (see ../Dockerfile.runtime), so the
+# launcher, the trampoline and the socket alias are one build.
+[package]
+name = "box-launcher"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Runs one Strands Box through its library and reloads its policy when the policy file changes."
+
+[[bin]]
+name = "box-launcher"
+path = "src/main.rs"
+
+[dependencies]
+strands-box = { path = "../box" }
+serde_json = "1"
+toml_edit = "0.25"

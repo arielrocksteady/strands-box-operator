@@ -1,0 +1,84 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  namespace: system
+  labels:
+    app.kubernetes.io/name: box-operator
+    app.kubernetes.io/component: gateway
+spec:
+  selector:
+    app.kubernetes.io/name: box-operator
+    app.kubernetes.io/component: gateway
+  ports:
+  - name: http
+    port: 80
+    targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: system
+  labels:
+    app.kubernetes.io/name: box-operator
+    app.kubernetes.io/component: gateway
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: box-operator
+      app.kubernetes.io/component: gateway
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: box-operator
+        app.kubernetes.io/component: gateway
+    spec:
+      # The gateway holds no credential: each request carries the caller's own token. It runs as
+      # the default service account of the namespace and mounts no token.
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+      - name: gateway
+        image: controller:latest
+        command:
+        - /gateway
+        args:
+        - --listen=:8080
+        - --ca-file=/etc/box-gateway/ca/ca.crt
+        ports:
+        - name: http
+          containerPort: 8080
+          protocol: TCP
+        securityContext:
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - "ALL"
+        livenessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+        readinessProbe:
+          httpGet:
+            path: /healthz
+            port: http
+        resources:
+          limits:
+            memory: 128Mi
+          requests:
+            cpu: 10m
+            memory: 32Mi
+        volumeMounts:
+        - name: api-ca
+          mountPath: /etc/box-gateway/ca
+          readOnly: true
+      volumes:
+      - name: api-ca
+        configMap:
+          name: kube-root-ca.crt

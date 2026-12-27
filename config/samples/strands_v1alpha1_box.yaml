@@ -1,0 +1,48 @@
+# An agent that tries to reach two sites every few seconds. Its own policy lets it reach any site.
+# The image holds no Box binary: the operator adds the launcher and the Box helpers to the pod.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: agents
+  labels:
+    # Box builds its sandbox inside a pod user namespace, which the baseline level refuses.
+    pod-security.kubernetes.io/enforce: privileged
+---
+apiVersion: strands.example.com/v1alpha1
+kind: Box
+metadata:
+  name: agent-a
+  namespace: agents
+spec:
+  image: amazonlinux:2023
+  policyRef:
+    name: agent-web
+  command:
+    - /usr/bin/bash
+    - --noprofile
+    - --norc
+    - -c
+    - |
+      while true; do
+        for site in example.com pypi.org; do
+          if /usr/bin/curl -sS -o /dev/null --max-time 8 "https://$site/"; then
+            echo "SITE $site REACHED"
+          else
+            echo "SITE $site BLOCKED"
+          fi
+        done
+        /usr/bin/sleep 5
+      done
+  filesystem:
+    exec:
+      - /usr/bin/curl
+      - /usr/bin/sleep
+      - /usr/bin/coreutils
+  state:
+    ephemeral: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
