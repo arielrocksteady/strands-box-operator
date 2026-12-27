@@ -30,7 +30,6 @@ import (
 	. "github.com/onsi/gomega"
 	"sigs.k8s.io/yaml"
 
-	boxv1alpha1 "github.com/strands-agents/box/operator/api/v1alpha1"
 	boxv1alpha2 "github.com/strands-agents/box/operator/api/v1alpha2"
 )
 
