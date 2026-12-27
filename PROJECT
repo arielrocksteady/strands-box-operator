@@ -3,7 +3,7 @@
 # and allow the plugins properly work.
 # More info: https://book.kubebuilder.io/reference/project-config.html
 cliVersion: 4.16.0
-domain: example.com
+domain: strandsagents.com
 layout:
 - go.kubebuilder.io/v4
 plugins:
@@ -17,23 +17,23 @@ resources:
     crdVersion: v1
     namespaced: true
   controller: true
-  domain: example.com
-  group: strands
+  domain: strandsagents.com
+  group: box
   kind: Box
   path: github.com/strands-agents/box/operator/api/v1alpha1
   version: v1alpha1
 - api:
     crdVersion: v1
   controller: true
-  domain: example.com
-  group: strands
+  domain: strandsagents.com
+  group: box
   kind: BoxPolicy
   path: github.com/strands-agents/box/operator/api/v1alpha1
   version: v1alpha1
 - api:
     crdVersion: v1
-  domain: example.com
-  group: strands
+  domain: strandsagents.com
+  group: box
   kind: BoxReport
   path: github.com/strands-agents/box/operator/api/v1alpha1
   version: v1alpha1
@@ -41,8 +41,8 @@ resources:
     crdVersion: v1
     namespaced: true
   controller: true
-  domain: example.com
-  group: strands
+  domain: strandsagents.com
+  group: box
   kind: BoxTest
   path: github.com/strands-agents/box/operator/api/v1alpha1
   version: v1alpha1

@@ -1,15 +1,12 @@
-{{- if .Values.crd.enabled }}
+---
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata:
   annotations:
-    {{- if .Values.crd.keep }}
-    "helm.sh/resource-policy": keep
-    {{- end }}
     controller-gen.kubebuilder.io/version: v0.22.0
-  name: boxes.strands.example.com
+  name: boxes.box.strandsagents.com
 spec:
-  group: strands.example.com
+  group: box.strandsagents.com
   names:
     kind: Box
     listKind: BoxList
@@ -440,4 +437,3 @@ spec:
     storage: true
     subresources:
       status: {}
-{{- end }}

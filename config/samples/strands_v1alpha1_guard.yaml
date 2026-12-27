@@ -1,6 +1,6 @@
 # A guard: it reaches every agent of the namespaces it selects, whatever policy the agent names,
 # and it can only forbid. This one approves a single site.
-apiVersion: strands.example.com/v1alpha1
+apiVersion: box.strandsagents.com/v1alpha1
 kind: BoxPolicy
 metadata:
   name: egress-guard

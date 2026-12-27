@@ -49,7 +49,7 @@ import (
 
 const (
 	// BoxTestLabel is on every object of one BoxTest.
-	BoxTestLabel = "strands.example.com/box-test"
+	BoxTestLabel = "box.strandsagents.com/box-test"
 
 	runControl = "control"
 	runReal    = "real"
@@ -88,8 +88,8 @@ type BoxTestReconciler struct {
 	Now      func() time.Time
 }
 
-// +kubebuilder:rbac:groups=strands.example.com,resources=boxtests,verbs=get;list;watch;delete
-// +kubebuilder:rbac:groups=strands.example.com,resources=boxtests/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=box.strandsagents.com,resources=boxtests,verbs=get;list;watch;delete
+// +kubebuilder:rbac:groups=box.strandsagents.com,resources=boxtests/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups="",resources=pods,verbs=create;delete
 // +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=create;delete
 

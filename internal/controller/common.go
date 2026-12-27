@@ -50,13 +50,13 @@ const (
 	ManagedByLabel = "app.kubernetes.io/managed-by"
 	ManagedByValue = "box-operator"
 
-	BoxLabel = "strands.example.com/box"
+	BoxLabel = "box.strandsagents.com/box"
 
 	// PolicyDigestAnnotation is set on the running pod after each policy change. The kubelet then
 	// syncs the mounted policy file at once and does not wait for its next period.
-	PolicyDigestAnnotation = "strands.example.com/policy-digest"
-	ConfigHashAnnotation   = "strands.example.com/config-hash"
-	specHashAnnotation     = "strands.example.com/spec-hash"
+	PolicyDigestAnnotation = "box.strandsagents.com/policy-digest"
+	ConfigHashAnnotation   = "box.strandsagents.com/config-hash"
+	specHashAnnotation     = "box.strandsagents.com/spec-hash"
 
 	// NamespaceNameLabel is the only label a guard selects namespaces by.
 	NamespaceNameLabel = "kubernetes.io/metadata.name"

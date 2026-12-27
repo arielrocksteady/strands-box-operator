@@ -12,9 +12,9 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.22.0
-  name: boxes.strands.example.com
+  name: boxes.box.strandsagents.com
 spec:
-  group: strands.example.com
+  group: box.strandsagents.com
   names:
     kind: Box
     listKind: BoxList
@@ -451,9 +451,9 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.22.0
-  name: boxpolicies.strands.example.com
+  name: boxpolicies.box.strandsagents.com
 spec:
-  group: strands.example.com
+  group: box.strandsagents.com
   names:
     kind: BoxPolicy
     listKind: BoxPolicyList
@@ -840,9 +840,9 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.22.0
-  name: boxreports.strands.example.com
+  name: boxreports.box.strandsagents.com
 spec:
-  group: strands.example.com
+  group: box.strandsagents.com
   names:
     kind: BoxReport
     listKind: BoxReportList
@@ -954,9 +954,9 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.22.0
-  name: boxtests.strands.example.com
+  name: boxtests.box.strandsagents.com
 spec:
-  group: strands.example.com
+  group: box.strandsagents.com
   names:
     kind: BoxTest
     listKind: BoxTestList
@@ -1242,13 +1242,13 @@ metadata:
   name: box-operator-box-admin-role
 rules:
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxes
   verbs:
   - '*'
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxes/status
   verbs:
@@ -1263,7 +1263,7 @@ metadata:
   name: box-operator-box-editor-role
 rules:
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxes
   verbs:
@@ -1275,7 +1275,7 @@ rules:
   - update
   - watch
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxes/status
   verbs:
@@ -1290,7 +1290,7 @@ metadata:
   name: box-operator-box-viewer-role
 rules:
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxes
   verbs:
@@ -1298,7 +1298,7 @@ rules:
   - list
   - watch
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxes/status
   verbs:
@@ -1313,13 +1313,13 @@ metadata:
   name: box-operator-boxpolicy-admin-role
 rules:
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxpolicies
   verbs:
   - '*'
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxpolicies/status
   verbs:
@@ -1334,7 +1334,7 @@ metadata:
   name: box-operator-boxpolicy-editor-role
 rules:
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxpolicies
   verbs:
@@ -1346,7 +1346,7 @@ rules:
   - update
   - watch
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxpolicies/status
   verbs:
@@ -1361,7 +1361,7 @@ metadata:
   name: box-operator-boxpolicy-viewer-role
 rules:
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxpolicies
   verbs:
@@ -1369,7 +1369,7 @@ rules:
   - list
   - watch
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxpolicies/status
   verbs:
@@ -1384,7 +1384,7 @@ metadata:
   name: box-operator-boxreport-viewer-role
 rules:
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxreports
   verbs:
@@ -1401,7 +1401,7 @@ metadata:
   name: box-operator-gateway-user-role
 rules:
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxes
   - boxpolicies
@@ -1413,7 +1413,7 @@ rules:
   - patch
   - delete
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxreports
   verbs:
@@ -1488,14 +1488,7 @@ rules:
   - update
   - watch
 - apiGroups:
-  - networking.k8s.io
-  resources:
-  - networkpolicies
-  verbs:
-  - create
-  - delete
-- apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxes
   - boxpolicies
@@ -1504,7 +1497,7 @@ rules:
   - list
   - watch
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxes/status
   - boxpolicies/status
@@ -1514,7 +1507,7 @@ rules:
   - patch
   - update
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxreports
   verbs:
@@ -1526,7 +1519,7 @@ rules:
   - update
   - watch
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxtests
   verbs:
@@ -1534,6 +1527,13 @@ rules:
   - get
   - list
   - watch
+- apiGroups:
+  - networking.k8s.io
+  resources:
+  - networkpolicies
+  verbs:
+  - create
+  - delete
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole

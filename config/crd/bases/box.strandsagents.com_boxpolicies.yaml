@@ -4,9 +4,9 @@ kind: CustomResourceDefinition
 metadata:
   annotations:
     controller-gen.kubebuilder.io/version: v0.22.0
-  name: boxpolicies.strands.example.com
+  name: boxpolicies.box.strandsagents.com
 spec:
-  group: strands.example.com
+  group: box.strandsagents.com
   names:
     kind: BoxPolicy
     listKind: BoxPolicyList

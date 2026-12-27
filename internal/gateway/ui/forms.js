@@ -3,10 +3,10 @@
 // The forms and click actions of the console. YAML stays for what a form does not cover.
 // This file only declares: app.js holds the state and starts the page.
 
-const API_VERSION = "strands.example.com/v1alpha1";
-const POLICY_API_VERSION = "strands.example.com/v1alpha2";
+const API_VERSION = "box.strandsagents.com/v1alpha1";
+const POLICY_API_VERSION = "box.strandsagents.com/v1alpha2";
 const FLEET_REVISION = "strands-fleet/revision";
-const DESCRIPTION = "strands.example.com/description";
+const DESCRIPTION = "box.strandsagents.com/description";
 const NAME_PATTERN = "[a-z0-9]([-a-z0-9]*[a-z0-9])?";
 const HOST = /^[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?)+$/;
 

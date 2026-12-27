@@ -12,7 +12,7 @@ metadata:
   name: boxreport-viewer-role
 rules:
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxreports
   verbs:

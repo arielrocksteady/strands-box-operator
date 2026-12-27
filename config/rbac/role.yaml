@@ -52,14 +52,7 @@ rules:
   - update
   - watch
 - apiGroups:
-  - networking.k8s.io
-  resources:
-  - networkpolicies
-  verbs:
-  - create
-  - delete
-- apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxes
   - boxpolicies
@@ -68,7 +61,7 @@ rules:
   - list
   - watch
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxes/status
   - boxpolicies/status
@@ -78,7 +71,7 @@ rules:
   - patch
   - update
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxreports
   verbs:
@@ -90,7 +83,7 @@ rules:
   - update
   - watch
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxtests
   verbs:
@@ -98,3 +91,10 @@ rules:
   - get
   - list
   - watch
+- apiGroups:
+  - networking.k8s.io
+  resources:
+  - networkpolicies
+  verbs:
+  - create
+  - delete

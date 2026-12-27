@@ -17,7 +17,7 @@ metadata:
   name: {{ include "box-operator.resourceName" (dict "suffix" "box-editor-role" "context" $) }}
 rules:
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxes
   verbs:
@@ -29,7 +29,7 @@ rules:
   - update
   - watch
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxes/status
   verbs:

@@ -46,7 +46,7 @@ const (
 	namespace  = "team-a"
 	goodToken  = "good"
 	policyText = "permit(principal, action, resource);\n"
-	boxYAML    = `apiVersion: strands.example.com/v1alpha1
+	boxYAML    = `apiVersion: box.strandsagents.com/v1alpha1
 kind: Box
 metadata:
   name: agent-a
@@ -266,7 +266,7 @@ func TestPoliciesAndReportsAreClusterWide(t *testing.T) {
 	}
 	server := gatewayFor(t, report, configMap)
 
-	guard := "apiVersion: strands.example.com/v1alpha1\nkind: BoxPolicy\nmetadata:\n  name: guard\n  namespace: ignored\n" +
+	guard := "apiVersion: box.strandsagents.com/v1alpha1\nkind: BoxPolicy\nmetadata:\n  name: guard\n  namespace: ignored\n" +
 		"spec:\n  policy: forbid(principal, action, resource);\n  namespaceSelector: {}\n"
 	code, body := request(t, server, http.MethodPost, "/api/v1/policies", goodToken, guard)
 	expect(t, code, body, http.StatusCreated)

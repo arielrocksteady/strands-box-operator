@@ -81,11 +81,11 @@ type BoxReconciler struct {
 	Now       func() time.Time
 }
 
-// +kubebuilder:rbac:groups=strands.example.com,resources=boxes,verbs=get;list;watch
-// +kubebuilder:rbac:groups=strands.example.com,resources=boxes/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=strands.example.com,resources=boxpolicies,verbs=get;list;watch
-// +kubebuilder:rbac:groups=strands.example.com,resources=boxpolicies/status,verbs=get;update;patch
-// +kubebuilder:rbac:groups=strands.example.com,resources=boxreports,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=box.strandsagents.com,resources=boxes,verbs=get;list;watch
+// +kubebuilder:rbac:groups=box.strandsagents.com,resources=boxes/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=box.strandsagents.com,resources=boxpolicies,verbs=get;list;watch
+// +kubebuilder:rbac:groups=box.strandsagents.com,resources=boxpolicies/status,verbs=get;update;patch
+// +kubebuilder:rbac:groups=box.strandsagents.com,resources=boxreports,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=apps,resources=statefulsets,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=agents.x-k8s.io,resources=sandboxes,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups="",resources=configmaps,verbs=get;list;watch;create;update;patch;delete

@@ -22,7 +22,7 @@ const STALE_MS = 15 * 60 * 1000;
 const NAMESPACE_LABEL = "kubernetes.io/metadata.name";
 
 const TEMPLATES = {
-  boxes: `apiVersion: strands.example.com/v1alpha1
+  boxes: `apiVersion: box.strandsagents.com/v1alpha1
 kind: Box
 metadata:
   name: my-agent
@@ -45,7 +45,7 @@ spec:
       - /usr/bin/sleep
       - /usr/bin/coreutils
 `,
-  policies: `apiVersion: strands.example.com/v1alpha2
+  policies: `apiVersion: box.strandsagents.com/v1alpha2
 kind: BoxPolicy
 metadata:
   name: my-policy

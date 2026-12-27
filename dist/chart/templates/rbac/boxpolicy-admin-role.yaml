@@ -17,13 +17,13 @@ metadata:
   name: {{ include "box-operator.resourceName" (dict "suffix" "boxpolicy-admin-role" "context" $) }}
 rules:
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxpolicies
   verbs:
   - '*'
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxpolicies/status
   verbs:

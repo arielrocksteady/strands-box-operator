@@ -1,5 +1,5 @@
 # The own policy of an agent: a Box names it in spec.policyRef. It has no namespaceSelector.
-apiVersion: strands.example.com/v1alpha1
+apiVersion: box.strandsagents.com/v1alpha1
 kind: BoxPolicy
 metadata:
   name: agent-web

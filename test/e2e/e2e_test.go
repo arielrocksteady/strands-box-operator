@@ -67,7 +67,7 @@ func condition(kind, name, conditionType string) string {
 
 // pod reads a field of the one pod of the Box, whatever kind of workload created it.
 func pod(jsonpath string) string {
-	out, err := kubectl("-n", testNamespace, "get", "pods", "-l", "strands.example.com/box="+boxName,
+	out, err := kubectl("-n", testNamespace, "get", "pods", "-l", "box.strandsagents.com/box="+boxName,
 		"-o", "jsonpath={.items[0]"+jsonpath+"}")
 	if err != nil {
 		return ""
@@ -252,7 +252,7 @@ func acceptance(mode, workloadKind string) {
 		}, rollout, poll).Should(BeEmpty())
 		Eventually(func() string {
 			out, err := kubectl("-n", testNamespace, "get", "statefulsets,sandboxes,pods,persistentvolumeclaims,configmaps",
-				"-l", "strands.example.com/box", "-o", "name")
+				"-l", "box.strandsagents.com/box", "-o", "name")
 			if err != nil {
 				return err.Error()
 			}

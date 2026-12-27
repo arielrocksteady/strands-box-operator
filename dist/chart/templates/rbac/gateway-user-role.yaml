@@ -17,7 +17,7 @@ metadata:
   name: {{ include "box-operator.resourceName" (dict "suffix" "gateway-user-role" "context" $) }}
 rules:
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxes
   - boxpolicies
@@ -29,7 +29,7 @@ rules:
   - patch
   - delete
 - apiGroups:
-  - strands.example.com
+  - box.strandsagents.com
   resources:
   - boxreports
   verbs:

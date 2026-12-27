@@ -24,7 +24,7 @@ is not part of this project.
 ## The contract
 
 A policy manager and the operator never call each other. They meet in three kinds of the group
-`strands.example.com`, version `v1alpha1`:
+`box.strandsagents.com`, version `v1alpha1`:
 
 | Kind | Scope | Written by | Read by |
 | --- | --- | --- | --- |
@@ -45,7 +45,7 @@ Rules that follow from it:
 ### Box
 
 ```yaml
-apiVersion: strands.example.com/v1alpha1
+apiVersion: box.strandsagents.com/v1alpha1
 kind: Box
 metadata:
   name: agent-a
@@ -76,7 +76,7 @@ the box loaded, and three conditions:
 ### BoxPolicy
 
 ```yaml
-apiVersion: strands.example.com/v1alpha1
+apiVersion: box.strandsagents.com/v1alpha1
 kind: BoxPolicy
 metadata:
   name: egress-guard
@@ -104,7 +104,7 @@ spec:
 ### BoxReport
 
 ```yaml
-apiVersion: strands.example.com/v1alpha1
+apiVersion: box.strandsagents.com/v1alpha1
 kind: BoxReport
 metadata:
   name: agents.agent-a               # <namespace>.<box>
@@ -122,7 +122,7 @@ spec:
 ### BoxTest
 
 ```yaml
-apiVersion: strands.example.com/v1alpha1
+apiVersion: box.strandsagents.com/v1alpha1
 kind: BoxTest
 metadata:
   name: exfiltration
@@ -156,7 +156,7 @@ or a credential: the copy takes everything from the Box. See [Attack tests](#att
    the order of their names. Two parts are joined with one line break. No text is changed.
 2. **Write.** The file goes into one ConfigMap for each Box, beside `box.toml`. The ConfigMap
    exists before the workload, so a new agent never starts without its complete policy file.
-3. **Sync.** The operator then changes the `strands.example.com/policy-digest` annotation of the
+3. **Sync.** The operator then changes the `box.strandsagents.com/policy-digest` annotation of the
    pod. The kubelet syncs a mounted ConfigMap when a pod changes, so the new file is in the pod in
    about a second and not after the kubelet's next period.
 4. **Reload.** The launcher in the pod compares the mounted file with the file the box runs on,
@@ -370,15 +370,15 @@ Secrets or namespaces:
 
 | Group | Resources | Verbs |
 | --- | --- | --- |
-| `strands.example.com` | `boxes`, `boxpolicies` | get, list, watch |
-| `strands.example.com` | `boxes/status`, `boxpolicies/status` | get, update, patch |
-| `strands.example.com` | `boxreports` | get, list, watch, create, update, patch, delete |
+| `box.strandsagents.com` | `boxes`, `boxpolicies` | get, list, watch |
+| `box.strandsagents.com` | `boxes/status`, `boxpolicies/status` | get, update, patch |
+| `box.strandsagents.com` | `boxreports` | get, list, watch, create, update, patch, delete |
 | `apps` | `statefulsets` | get, list, watch, create, update, patch, delete |
 | `agents.x-k8s.io` | `sandboxes` | get, list, watch, create, patch, delete |
 | core | `configmaps` | get, list, watch, create, update, patch, delete |
 | core | `pods` | get, list, watch, patch, create, delete |
-| `strands.example.com` | `boxtests` | get, list, watch, delete |
-| `strands.example.com` | `boxtests/status` | get, update, patch |
+| `box.strandsagents.com` | `boxtests` | get, list, watch, delete |
+| `box.strandsagents.com` | `boxtests/status` | get, update, patch |
 | `networking.k8s.io` | `networkpolicies` | create, delete |
 
 A `ClusterRoleBinding` gives the role to the operator's service account directly.
@@ -541,7 +541,7 @@ the composed file, so they still match.
 
 ### A guard for specific agents
 
-`BoxPolicy` has a second served version, `strands.example.com/v1alpha2`, which is the stored one.
+`BoxPolicy` has a second served version, `box.strandsagents.com/v1alpha2`, which is the stored one.
 It adds `spec.boxes`, a list of `{namespace, name}`. A policy with `boxes` is a guard for those
 agents only, whatever policy they name:
 

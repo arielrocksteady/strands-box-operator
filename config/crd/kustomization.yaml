@@ -2,10 +2,10 @@
 # since it depends on service name and namespace that are out of this kustomize package.
 # It should be run by config/default
 resources:
-- bases/strands.example.com_boxes.yaml
-- bases/strands.example.com_boxpolicies.yaml
-- bases/strands.example.com_boxreports.yaml
-- bases/strands.example.com_boxtests.yaml
+- bases/box.strandsagents.com_boxes.yaml
+- bases/box.strandsagents.com_boxpolicies.yaml
+- bases/box.strandsagents.com_boxreports.yaml
+- bases/box.strandsagents.com_boxtests.yaml
 # +kubebuilder:scaffold:crdkustomizeresource
 
 patches:

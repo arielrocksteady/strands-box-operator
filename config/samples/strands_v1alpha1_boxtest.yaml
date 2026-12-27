@@ -1,6 +1,6 @@
 # Runs four attempts in a copy of agent-a and reports which of them its policy stopped.
 # Read the result with: kubectl -n agents get boxtest exfiltration -o yaml
-apiVersion: strands.example.com/v1alpha1
+apiVersion: box.strandsagents.com/v1alpha1
 kind: BoxTest
 metadata:
   name: exfiltration
