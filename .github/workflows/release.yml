@@ -1,18 +1,27 @@
 name: Release
 
 # A tag v1.2.3 publishes version 1.2.3: both images for amd64 and arm64, the Helm chart and a
-# GitHub release with install.yaml.
+# GitHub release with install.yaml. Each other run is a dry run: it builds, scans and packages
+# the same things and pushes nothing.
 on:
   push:
+    branches: [main]
     tags: ["v[0-9]+.[0-9]+.[0-9]+*"]
+  pull_request:
 
 permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
 
 env:
   REGISTRY: ghcr.io
   OPERATOR_IMAGE: ghcr.io/${{ github.repository_owner }}/strands-box-operator
   RUNTIME_IMAGE: ghcr.io/${{ github.repository_owner }}/strands-box-runtime
   CHART_REPOSITORY: oci://ghcr.io/${{ github.repository_owner }}/charts
+  PUBLISH: ${{ github.ref_type == 'tag' }}
+  TRIVY: aquasec/trivy:0.77.0
 
 jobs:
   images:
@@ -21,6 +30,7 @@ jobs:
       contents: read
       packages: write
     strategy:
+      fail-fast: false
       matrix:
         include:
           - arch: amd64
@@ -36,27 +46,45 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Log in to the registry
-        env:
-          TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ACTOR: ${{ github.actor }}
-        run: echo "$TOKEN" | docker login "$REGISTRY" --username "$ACTOR" --password-stdin
+      - name: Choose the version
+        run: |
+          if [ "$PUBLISH" = true ]; then
+            echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=0.0.0-${GITHUB_SHA::12}" >> "$GITHUB_ENV"
+          fi
 
-      - name: Build and push the images of this architecture
+      - name: Build the images of this architecture
         env:
           ARCH: ${{ matrix.arch }}
           SOURCE: ${{ github.server_url }}/${{ github.repository }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          labels="--label org.opencontainers.image.source=$SOURCE --label org.opencontainers.image.version=$version --label org.opencontainers.image.revision=$GITHUB_SHA --label org.opencontainers.image.licenses=Apache-2.0"
-          docker buildx create --use
-          docker buildx build --platform "linux/$ARCH" --provenance=false $labels \
-            --tag "$OPERATOR_IMAGE:$version-$ARCH" --push .
-          docker buildx build --platform "linux/$ARCH" --provenance=false $labels \
-            --file Dockerfile.runtime --tag "$RUNTIME_IMAGE:$version-$ARCH" --push .
+          labels="--label org.opencontainers.image.source=$SOURCE --label org.opencontainers.image.version=$VERSION --label org.opencontainers.image.revision=$GITHUB_SHA --label org.opencontainers.image.licenses=Apache-2.0"
+          docker build --platform "linux/$ARCH" $labels --tag "$OPERATOR_IMAGE:$VERSION-$ARCH" .
+          docker build --platform "linux/$ARCH" $labels --file Dockerfile.runtime --tag "$RUNTIME_IMAGE:$VERSION-$ARCH" .
+
+      - name: Scan the images for vulnerabilities that have a fix
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          for image in "$OPERATOR_IMAGE" "$RUNTIME_IMAGE"; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY" image --quiet \
+              --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 "$image:$VERSION-$ARCH"
+          done
+
+      - name: Push the images
+        if: env.PUBLISH == 'true'
+        env:
+          ARCH: ${{ matrix.arch }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          echo "$TOKEN" | docker login "$REGISTRY" --username "$ACTOR" --password-stdin
+          docker push "$OPERATOR_IMAGE:$VERSION-$ARCH"
+          docker push "$RUNTIME_IMAGE:$VERSION-$ARCH"
 
   release:
-    name: Publish the version
+    name: Package the version
     needs: images
     permissions:
       contents: write
@@ -68,58 +96,72 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Log in to the registry
+      - name: Choose the version
+        run: |
+          if [ "$PUBLISH" = true ]; then
+            echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=0.0.0-${GITHUB_SHA::12}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Join the two architectures under one tag
+        if: env.PUBLISH == 'true'
         env:
           TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTOR: ${{ github.actor }}
         run: |
           echo "$TOKEN" | docker login "$REGISTRY" --username "$ACTOR" --password-stdin
           echo "$TOKEN" | helm registry login "$REGISTRY" --username "$ACTOR" --password-stdin
-
-      - name: Join the two architectures under one tag
-        run: |
-          version="${GITHUB_REF_NAME#v}"
           for image in "$OPERATOR_IMAGE" "$RUNTIME_IMAGE"; do
-            docker buildx imagetools create --tag "$image:$version" "$image:$version-amd64" "$image:$version-arm64"
+            docker buildx imagetools create --tag "$image:$VERSION" "$image:$VERSION-amd64" "$image:$VERSION-arm64"
           done
+          digest="$(docker buildx imagetools inspect "$RUNTIME_IMAGE:$VERSION" --format '{{.Manifest.Digest}}')"
+          echo "RUNTIME_DIGEST=$digest" >> "$GITHUB_ENV"
 
       - name: Package the chart and install.yaml with the images of this version
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          digest="$(docker buildx imagetools inspect "$RUNTIME_IMAGE:$version" --format '{{.Manifest.Digest}}')"
           # The operator copies the runtime into every agent pod, so the chart pins it by digest.
-          runtime="$RUNTIME_IMAGE:$version@$digest"
+          runtime="$RUNTIME_IMAGE:$VERSION@${RUNTIME_DIGEST:-sha256:0000000000000000000000000000000000000000000000000000000000000000}"
           yq -i "
             .manager.image.repository = \"$OPERATOR_IMAGE\" |
-            .manager.image.tag = \"$version\" |
+            .manager.image.tag = \"$VERSION\" |
             (.manager.env[] | select(.name == \"BOX_RUNTIME_IMAGE\")).value = \"$runtime\"
           " dist/chart/values.yaml
           helm lint dist/chart
-          helm package dist/chart --version "$version" --app-version "$version"
-          sed -e "s|image: controller:latest|image: $OPERATOR_IMAGE:$version|" \
+          helm package dist/chart --version "$VERSION" --app-version "$VERSION"
+          sed -e "s|image: controller:latest|image: $OPERATOR_IMAGE:$VERSION|" \
               -e "s|value: box-runtime:latest|value: $runtime|" dist/install.yaml > install.yaml
-          ! grep -n "controller:latest\|box-runtime:latest" install.yaml
+          rendered="$(helm template box-operator "box-operator-$VERSION.tgz")"
+          grep -q "image: \"\?$OPERATOR_IMAGE:$VERSION" <<< "$rendered"
+          grep -q "value: \"\?$runtime" <<< "$rendered"
+          # "! grep" does not stop a script that runs with -e.
+          if grep -n "controller:latest\|box-runtime:latest" install.yaml ||
+             grep -n "controller:latest\|box-runtime:latest" <<< "$rendered"; then
+            echo "::error::A placeholder image name is left."
+            exit 1
+          fi
 
       - name: Push the chart
-        run: helm push "box-operator-${GITHUB_REF_NAME#v}.tgz" "$CHART_REPOSITORY"
+        if: env.PUBLISH == 'true'
+        run: helm push "box-operator-$VERSION.tgz" "$CHART_REPOSITORY"
 
       - name: Create the GitHub release
+        if: env.PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
           cat > notes.md <<NOTES
           Install with Helm:
 
-              helm install box-operator $CHART_REPOSITORY/box-operator --version $version \\
+              helm install box-operator $CHART_REPOSITORY/box-operator --version $VERSION \\
                 --namespace box-operator-system --create-namespace
 
           Or with kubectl: \`kubectl apply --server-side -f install.yaml\` (the file is below).
 
           Images, for linux/amd64 and linux/arm64:
 
-          - \`$OPERATOR_IMAGE:$version\`
-          - \`$RUNTIME_IMAGE:$version\`
+          - \`$OPERATOR_IMAGE:$VERSION\`
+          - \`$RUNTIME_IMAGE:$VERSION\`
           NOTES
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
-            --notes-file notes.md --generate-notes install.yaml "box-operator-$version.tgz"
+            --notes-file notes.md --generate-notes install.yaml "box-operator-$VERSION.tgz"

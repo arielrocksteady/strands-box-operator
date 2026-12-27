@@ -218,6 +218,7 @@ make test        # unit tests and controller tests against a local API server
 make test-e2e    # builds both images, creates a Kind cluster and runs the acceptance test
 make helm-chart  # regenerates dist/chart after a change under config/ (needs kubebuilder)
 make lint
+node --test test/ui/   # tests of the console scripts, with Node and no packages
 ```
 
 `make test-e2e` writes the cluster credentials to `bin/e2e.kubeconfig` and names its own context
@@ -238,6 +239,17 @@ The project follows the [Kubebuilder](https://book.kubebuilder.io/) layout:
 | `Dockerfile.runtime` | The runtime image: the launcher and the Box helpers from one pinned Box commit |
 | `dist/chart` | The Helm chart |
 | `test/e2e` | The acceptance test |
+| `test/ui` | The tests of the console scripts |
+
+GitHub runs these on each push and pull request:
+
+| Workflow | What it checks |
+| --- | --- |
+| Tests, Lint | Unit and controller tests, the linter |
+| E2E Tests | The acceptance test in both workload modes, with an attack test |
+| Test Chart | The chart installs on a cluster |
+| Checks | Generated files are up to date, the console scripts, known vulnerabilities in the Go code, secrets in the history |
+| Release | A dry run of the release: both images on amd64 and arm64, an image scan, the chart package |
 
 ## License
 

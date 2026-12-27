@@ -1,0 +1,97 @@
+name: Checks
+
+on:
+  push:
+  pull_request:
+
+permissions: {}
+
+jobs:
+  generated:
+    name: Generated files are up to date
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    env:
+      KUBEBUILDER_VERSION: v4.16.0
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install kubebuilder, which writes the chart
+        run: |
+          mkdir -p bin
+          curl -fsSL -o bin/kubebuilder \
+            "https://github.com/kubernetes-sigs/kubebuilder/releases/download/$KUBEBUILDER_VERSION/kubebuilder_linux_amd64"
+          chmod +x bin/kubebuilder
+
+      - name: Generate again and compare
+        run: |
+          go mod tidy
+          PATH="$PWD/bin:$PATH" make manifests generate helm-chart
+          if [ -n "$(git status --porcelain)" ]; then
+            git status --short
+            git diff | head -200
+            echo "::error::Run 'make manifests generate helm-chart' and 'go mod tidy', then commit the result."
+            exit 1
+          fi
+
+  console:
+    name: Console scripts
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Check the syntax
+        run: for file in internal/gateway/ui/*.js; do node --check "$file"; done
+
+      - name: Run the tests
+        run: node --test test/ui/
+
+  vulnerabilities:
+    name: Known vulnerabilities in the Go code
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+        with:
+          go-version-file: go.mod
+
+      - name: Scan the code that the operator reaches
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+
+  secrets:
+    name: Secrets in the history
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone the code with its history
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Scan each commit
+        run: |
+          docker run --rm -v "$PWD":/repo ghcr.io/gitleaks/gitleaks:v8.30.1 \
+            git /repo --redact --no-banner

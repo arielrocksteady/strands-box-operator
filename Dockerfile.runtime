@@ -3,7 +3,7 @@
 # The Rust programs are built on the base image, so they need no newer glibc than the base image has.
 ARG GO_IMAGE=golang:1.26@sha256:32e4116251cf38ec753a68834050bf4c973d3fd6678ffc02a0d932d1bcd4b0f3
 ARG RUST_IMAGE=rust:1.98.1@sha256:a8a5f0a1e5fe7dfe1d352591e4a1c7dd2c08fd70475cae872cf3458ba0df0546
-ARG BASE_IMAGE=amazonlinux:2023@sha256:420626b3a88df1e5f87b9edb925aabe5ba35d1637b7ada340221f84895b61586
+ARG BASE_IMAGE=amazonlinux:2023@sha256:e07470f44106801bb05869f234fb902712e1aaf5dc6c55d57bfe0c098caab92c
 
 FROM ${RUST_IMAGE} AS rust
 

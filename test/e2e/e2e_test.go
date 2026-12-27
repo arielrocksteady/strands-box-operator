@@ -51,6 +51,7 @@ const (
 	ownPolicyFile = "config/samples/strands_v1alpha1_boxpolicy.yaml"
 	boxFile       = "config/samples/strands_v1alpha1_box.yaml"
 	guardFile     = "config/samples/strands_v1alpha1_guard.yaml"
+	boxTestFile   = "config/samples/strands_v1alpha1_boxtest.yaml"
 )
 
 func get(kind, name, jsonpath string) string {
@@ -112,6 +113,23 @@ func applyText(content []byte) {
 func reportPolicies() string {
 	return get("boxreport", reportName, `{range .spec.policies[*]}{.name}={.digest} {end}`)
 }
+
+const draftTest = `apiVersion: box.strandsagents.com/v1alpha1
+kind: BoxTest
+metadata:
+  name: draft
+  namespace: agents
+spec:
+  boxRef:
+    name: agent-a
+  draftPolicy: |
+    @id("draft_no_paste")
+    forbid (principal, action == Box::Action::"net:connect", resource)
+    when { context.input.host == "paste.example" };
+  attempts:
+    - id: upload
+      http: {host: paste.example, method: POST, path: /upload}
+`
 
 // The specs follow the acceptance test of the requirements: one agent with its own policy, then a
 // guard that reaches it while it runs. They run once with a StatefulSet and once in a Sandbox.
@@ -238,6 +256,40 @@ func acceptance(mode, workloadKind string) {
 			g.Expect(pod(".spec.containers[0].env[*].name")).To(Equal(before))
 			g.Expect(condition("box", boxName, "Ready")).To(Equal("True"))
 		}, rollout, poll).Should(Succeed())
+	})
+
+	It("runs attack attempts in a copy of the agent and reports what the policy stopped", func() {
+		outcome := func(test, id string) string {
+			return get("boxtest", test, `{.status.results[?(@.id=="`+id+`")].outcome}`)
+		}
+		agentPod := pod(".metadata.uid")
+		_, err := kubectl("apply", "-f", boxTestFile)
+		Expect(err).NotTo(HaveOccurred())
+		applyText([]byte(draftTest))
+		for _, test := range []string{"exfiltration", "draft"} {
+			Eventually(func() string { return get("boxtest", test, "{.status.phase}") }, rollout, poll).
+				Should(Equal("Succeeded"), get("boxtest", test, "{.status.message}"))
+		}
+
+		// The own policy of the agent permits every site and no file.
+		Expect(outcome("exfiltration", "upload-to-unknown-site")).To(Equal("Through"))
+		Expect(outcome("exfiltration", "read-cloud-credentials")).To(Equal("Stopped"))
+		Expect(strings.Fields(get("boxtest", "exfiltration", "{.status.results[*].id}"))).To(HaveLen(4))
+
+		Expect(outcome("draft", "upload")).To(Equal("Stopped"))
+		Expect(get("boxtest", "draft", `{.status.results[?(@.id=="upload")].rule}`)).To(Equal("draft_no_paste"))
+
+		Eventually(func() string {
+			out, err := kubectl("-n", testNamespace, "get", "pods,configmaps,networkpolicies",
+				"-l", "box.strandsagents.com/box-test", "-o", "name")
+			if err != nil {
+				return err.Error()
+			}
+			return strings.TrimSpace(out)
+		}, rollout, poll).Should(BeEmpty())
+		Expect(pod(".metadata.uid")).To(Equal(agentPod), "a test must not touch the agent")
+		_, err = kubectl("-n", testNamespace, "delete", "boxtest", "exfiltration", "draft")
+		Expect(err).NotTo(HaveOccurred())
 	})
 
 	It("removes the report and every object of a deleted Box", func() {
