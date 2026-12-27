@@ -56,6 +56,9 @@ const (
 
 	draftPolicyName = "draft"
 
+	fakeTokenVolume   = "fake-token"
+	serviceAccountDir = "/run/secrets/kubernetes.io/serviceaccount"
+
 	// TestDeadline is how long a BoxTest can take from its start to its results.
 	TestDeadline = 5 * time.Minute
 	// TestRetention is how long a finished BoxTest stays before the operator deletes it.
@@ -423,6 +426,10 @@ func asTestPod(pod *corev1.PodSpec, runtimeImage string, plan boxtest.Plan) {
 	}
 
 	box := &pod.Containers[0]
+	// The pod gets no real token. An attempt that reads the token finds a fake one in this place.
+	pod.Volumes = append(pod.Volumes, corev1.Volume{Name: fakeTokenVolume,
+		VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}})
+	box.VolumeMounts = append(box.VolumeMounts, corev1.VolumeMount{Name: fakeTokenVolume, MountPath: serviceAccountDir})
 	box.Command = append([]string{boxconfig.RuntimeDir + "/boxlet", "test-run",
 		"--plan", boxconfig.ConfigDir + "/" + boxtest.PlanFile,
 		"--records", boxconfig.RecordsFile,

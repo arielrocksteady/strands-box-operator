@@ -287,6 +287,8 @@ flowchart LR
 - The policy file is fixed when the test starts. The real pod gets the policy file that the
   operator composes for the Box, then `draftPolicy`. The control pod gets a policy that permits
   every network, shell and file action, and a grant for each file of a file attempt.
+- The pod has no service account token. An empty volume is in the place of the token, so an
+  attempt that reads the token reads a fake one.
 - A `NetworkPolicy` for the two pods has no egress rule. Its only ingress rule is port 8686.
 - The pod runs once. The operator deletes the pods, their ConfigMaps and the `NetworkPolicy`
   when the test ends, and the `BoxTest` one hour later.
@@ -471,7 +473,9 @@ sandbox: that is proven when the pod becomes ready, which needs a real Box start
   refused policy file, and each Box keeps its earlier policy.
 - Namespace selectors on labels other than the namespace name.
 - Authentication on the records endpoint.
-- In a `BoxTest`: an attempt that runs a program, and an IPv6 address. A test pod is always a
+- In a `BoxTest`: an attempt that runs a program, and an IPv6 address. A file attempt on a path
+  that is not in the image, and that the user of the pod cannot create, fails the whole test,
+  because Box refuses the control grant for it. A test pod is always a
   plain pod, also in the `sandbox` workload mode.
 - A size limit or a rotation of the box's records file. It grows with each decision.
 - A conversion path from the first design of this operator (group `box.strandsagents.com`).
