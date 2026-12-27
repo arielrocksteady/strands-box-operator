@@ -58,7 +58,7 @@ jobs:
         run: for file in internal/gateway/ui/*.js; do node --check "$file"; done
 
       - name: Run the tests
-        run: node --test test/ui/
+        run: node --test test/ui/console.test.mjs
 
   vulnerabilities:
     name: Known vulnerabilities in the Go code

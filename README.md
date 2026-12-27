@@ -218,7 +218,7 @@ make test        # unit tests and controller tests against a local API server
 make test-e2e    # builds both images, creates a Kind cluster and runs the acceptance test
 make helm-chart  # regenerates dist/chart after a change under config/ (needs kubebuilder)
 make lint
-node --test test/ui/   # tests of the console scripts, with Node and no packages
+node --test test/ui/console.test.mjs   # tests of the console scripts, with Node and no packages
 ```
 
 `make test-e2e` writes the cluster credentials to `bin/e2e.kubeconfig` and names its own context
