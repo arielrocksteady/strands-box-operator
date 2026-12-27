@@ -21,6 +21,7 @@ package e2e
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -145,6 +146,25 @@ func acceptance(mode, workloadKind string) {
 		guard, err = os.ReadFile(guardFile)
 		Expect(err).NotTo(HaveOccurred())
 		guardDigest = policyDigest(guard)
+	})
+
+	// A failed step leaves no trace of the cluster in the log, and the next step deletes the objects.
+	AfterEach(func() {
+		if !CurrentSpecReport().Failed() {
+			return
+		}
+		for _, args := range [][]string{
+			{"-n", testNamespace, "get", "boxes,boxtests,statefulsets,sandboxes,pods", "-o", "wide"},
+			{"-n", testNamespace, "get", "box", boxName, "-o", "jsonpath={.status}"},
+			{"-n", testNamespace, "describe", "pods"},
+			{"-n", testNamespace, "logs", "-l", "box.strandsagents.com/box=" + boxName, "--all-containers", "--prefix", "--tail=80"},
+			{"-n", testNamespace, "get", "events", "--sort-by=.lastTimestamp"},
+			{"-n", releaseNamespace, "logs", "-l", "control-plane=controller-manager", "--tail=80"},
+			{"get", "nodes", "-o", "wide"},
+		} {
+			out, err := kubectl(args...)
+			_, _ = fmt.Fprintf(GinkgoWriter, "--- kubectl %s\n%s\n%v\n", strings.Join(args, " "), out, err)
+		}
 	})
 
 	AfterAll(func() {
