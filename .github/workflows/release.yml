@@ -127,6 +127,9 @@ jobs:
             .manager.image.tag = \"$VERSION\" |
             (.manager.env[] | select(.name == \"BOX_RUNTIME_IMAGE\")).value = \"$runtime\"
           " dist/chart/values.yaml
+          # Artifact Hub shows and scans the images that this annotation names.
+          images="$(printf -- '- name: operator\n  image: %s\n- name: runtime\n  image: %s\n' "$OPERATOR_IMAGE:$VERSION" "$runtime")" \
+            yq -i '.annotations."artifacthub.io/images" = strenv(images)' dist/chart/Chart.yaml
           helm lint dist/chart
           helm package dist/chart --version "$VERSION" --app-version "$VERSION"
           sed -e "s|image: controller:latest|image: $OPERATOR_IMAGE:$VERSION|" \
