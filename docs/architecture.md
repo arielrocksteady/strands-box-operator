@@ -268,18 +268,40 @@ and `policy_refused` carries Box's reason.
 
 ## Telemetry target
 
-The operator can send the records of every Box to one OTLP/HTTP address, for a dashboard or a
-collector. It is a setting of the operator and not of a Box, so an agent's team cannot turn it
+The operator can send the records of every Box to one or more OTLP/HTTP addresses, for a dashboard
+or a collector. It is a setting of the operator and not of a Box, so an agent's team cannot turn it
 off or point it elsewhere.
 
 | Flag | Meaning |
 | --- | --- |
-| `--telemetry-endpoint` | The address. Without it, a Box writes its records file only |
+| `--telemetry-endpoint` | The address. Repeat it for more. Without it, a Box writes its records file only |
 | `--telemetry-header` | A `name=value` header sent with each request. A value can hold `{box}` and `{namespace}` |
+| `--telemetry-include` | The records that the address gets, from `deny`, `permit`, `trace`, `logs` and `metrics`. Without it, all of them |
+| `--telemetry-accepts` | The OTLP payloads that the address takes, from `traces`, `logs` and `metrics`. Without it, all of them |
 
-With an address, `box.toml` gets two targets: `[telemetry.operator]` with the kind `otlp`, and
-`[telemetry.records]` with the kind `file`. Box replaces its default records file when a target
-is declared, so the operator declares that file again: the launcher reads it for the report.
+The last three belong to the address before them, so the order of the flags matters with more than
+one address. This example sends everything to a dashboard, and only the decisions to a collector
+that takes logs:
+
+```yaml
+manager:
+  args:
+    - --telemetry-endpoint=http://fleet-hub.fleet.svc:4318
+    - --telemetry-header=x-fleet-box={box}
+    - --telemetry-header=x-fleet-group={namespace}
+    - --telemetry-endpoint=http://collector.monitoring.svc:4318
+    - --telemetry-include=deny,permit
+    - --telemetry-accepts=logs
+```
+
+Each address is a target of its own in `box.toml`, with the kind `otlp`: `[telemetry.operator]` for
+the first one, then `[telemetry.operator-2]` and so on. Box gives each target its own queue, so a
+slow or missing address does not hold up another one. Each request comes from the agent's own pod, so
+a receiver can also tell the agents apart by the pod that has the source address.
+
+With an address, `box.toml` also gets `[telemetry.records]` with the kind `file`. Box replaces its
+default records file when a target is declared, so the operator declares that file again: the
+launcher reads it for the report.
 
 The headers are for values that are not secret. A change of these flags changes `box.toml`, so
 each Box pod restarts once.
