@@ -17,9 +17,9 @@ limitations under the License.
 package boxconfig
 
 import (
+	"errors"
 	"flag"
 	"fmt"
-	"os"
 	"slices"
 	"strings"
 )
@@ -30,8 +30,8 @@ type Telemetry struct {
 	Endpoint string
 	// Headers go with each request. A value can hold {box} and {namespace}.
 	Headers map[string]string
-	// Include and Accepts are the keys of the same name of a Box target: the records that the address
-	// gets, and the OTLP payloads that it takes. Empty means what Box sends without the key.
+	// Include and Accepts are the keys of the same name of a Box target: which of Box's records the
+	// address gets, and the OTLP payloads that it takes. Empty means what Box sends without the key.
 	Include []string
 	Accepts []string
 }
@@ -45,10 +45,13 @@ var (
 	acceptsWords = []string{"traces", "logs", "metrics"}
 )
 
+var errSetTwice = errors.New("it is already set for this --telemetry-endpoint")
+
 // BindFlags adds the telemetry flags to fs. Each --telemetry-endpoint starts a target, and the other
-// flags belong to the endpoint before them, or to the first one when they come before any.
-func (t *TelemetryTargets) BindFlags(fs *flag.FlagSet) {
-	*t = TelemetryTargets{{Endpoint: os.Getenv("BOX_TELEMETRY_ENDPOINT")}}
+// flags belong to the endpoint before them, or to the first one when they come before any. Without the
+// flag, endpoint is the only address.
+func (t *TelemetryTargets) BindFlags(fs *flag.FlagSet, endpoint string) {
+	*t = TelemetryTargets{{Endpoint: endpoint}}
 	last := func() *Telemetry { return &(*t)[len(*t)-1] }
 
 	named := false
@@ -73,13 +76,19 @@ func (t *TelemetryTargets) BindFlags(fs *flag.FlagSet) {
 		last().Headers[name] = value
 		return nil
 	})
-	fs.Func("telemetry-include", "The records that the --telemetry-endpoint before it gets, from "+
+	fs.Func("telemetry-include", "The records of Box that the --telemetry-endpoint before it gets, from "+
 		strings.Join(includeWords, ",")+". Defaults to all of them.", func(list string) (err error) {
+		if last().Include != nil {
+			return errSetTwice
+		}
 		last().Include, err = words(list, includeWords)
 		return err
 	})
 	fs.Func("telemetry-accepts", "The OTLP payloads that the --telemetry-endpoint before it takes, from "+
 		strings.Join(acceptsWords, ",")+". Defaults to all of them.", func(list string) (err error) {
+		if last().Accepts != nil {
+			return errSetTwice
+		}
 		last().Accepts, err = words(list, acceptsWords)
 		return err
 	})

@@ -22,17 +22,15 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-
-	"github.com/pelletier/go-toml/v2"
 )
 
 const boxHeader = "x-fleet-box"
 
-func parseTelemetry(args ...string) (TelemetryTargets, error) {
+func parseTelemetry(endpoint string, args ...string) (TelemetryTargets, error) {
 	var targets TelemetryTargets
 	flags := flag.NewFlagSet("manager", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
-	targets.BindFlags(flags)
+	targets.BindFlags(flags, endpoint)
 	return targets, flags.Parse(args)
 }
 
@@ -74,8 +72,7 @@ func TestTelemetryFlags(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Setenv("BOX_TELEMETRY_ENDPOINT", test.env)
-			got, err := parseTelemetry(test.args...)
+			got, err := parseTelemetry(test.env, test.args...)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -86,50 +83,64 @@ func TestTelemetryFlags(t *testing.T) {
 	}
 }
 
-func TestTelemetryFlagsRefuseWhatBoxRefuses(t *testing.T) {
+func TestTelemetryFlagsRefuse(t *testing.T) {
 	for arg, want := range map[string]string{
-		"--telemetry-header=x-fleet-box":       "is not name=value",
-		"--telemetry-header==a":                "is not name=value",
-		"--telemetry-include=":                 `"" is not one of`,
-		"--telemetry-include=deny,permits":     `"permits" is not one of deny,permit,trace,logs,metrics`,
-		"--telemetry-include=mcp_tool_calls":   `"mcp_tool_calls" is not one of`,
-		"--telemetry-include=deny,permit,deny": `"deny" comes twice`,
-		"--telemetry-accepts=trace":            `"trace" is not one of traces,logs,metrics`,
+		"--telemetry-header=x-fleet-box":                       "is not name=value",
+		"--telemetry-header==a":                                "is not name=value",
+		"--telemetry-include=":                                 `"" is not one of`,
+		"--telemetry-include=deny,permits":                     `"permits" is not one of deny,permit,trace,logs,metrics`,
+		"--telemetry-include=mcp_tool_calls":                   `"mcp_tool_calls" is not one of`,
+		"--telemetry-include=deny,permit,deny":                 `"deny" comes twice`,
+		"--telemetry-accepts=trace":                            `"trace" is not one of traces,logs,metrics`,
+		"--telemetry-include=deny --telemetry-include=permit":  "already set",
+		"--telemetry-accepts=logs --telemetry-accepts=metrics": "already set",
 	} {
-		if _, err := parseTelemetry(arg); err == nil || !strings.Contains(err.Error(), want) {
+		if _, err := parseTelemetry("", strings.Fields(arg)...); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: error = %v, want %q", arg, err, want)
 		}
 	}
 }
 
+// A Box restarts when its file changes, so the text for one target must stay as it is.
 func TestRenderSendsRecordsToEveryTarget(t *testing.T) {
+	const (
+		one = `
+[telemetry]
+[telemetry.operator]
+kind = 'otlp'
+destination = 'http://hub.fleet:4318'
+
+[telemetry.operator.headers]
+x-fleet-box = 'coder'
+x-fleet-group = 'agents'
+`
+		two = `
+[telemetry.operator-2]
+kind = 'otlp'
+destination = 'http://collector.monitoring:4318'
+include = ['deny', 'permit']
+accepts = ['logs']
+`
+		records = `
+[telemetry.records]
+kind = 'file'
+destination = '` + RecordsFile + `'
+`
+	)
 	box := sampleBox()
-	box.Namespace = "agents"
-	fleet := Telemetry{
-		Endpoint: "http://hub.fleet:4318",
-		Headers:  map[string]string{boxHeader: "{box}", "x-fleet-group": "{namespace}", "x-team": "a"},
+	box.Name, box.Namespace = "coder", "agents"
+	targets := TelemetryTargets{
+		{Endpoint: "http://hub.fleet:4318", Headers: map[string]string{boxHeader: "{box}", "x-fleet-group": "{namespace}"}},
+		{Endpoint: "http://collector.monitoring:4318", Include: []string{"deny", "permit"}, Accepts: []string{"logs"}},
 	}
-	collector := Telemetry{Endpoint: "http://collector.monitoring:4318", Include: includeWords[:2], Accepts: acceptsWords[1:2]}
-	text, err := Render(box, TelemetryTargets{fleet, collector})
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got struct {
-		Telemetry map[string]telemetryTable
-	}
-	if err := toml.Unmarshal([]byte(text), &got); err != nil {
-		t.Fatalf("the rendered file is not TOML: %v\n%s", err, text)
-	}
-	want := map[string]telemetryTable{
-		"operator": {
-			Kind: "otlp", Destination: fleet.Endpoint,
-			Headers: map[string]string{boxHeader: box.Name, "x-fleet-group": "agents", "x-team": "a"},
-		},
-		"operator-2": {Kind: "otlp", Destination: collector.Endpoint, Include: collector.Include, Accepts: collector.Accepts},
-		"records":    {Kind: "file", Destination: RecordsFile},
-	}
-	if !reflect.DeepEqual(got.Telemetry, want) {
-		t.Errorf("telemetry = %+v, want %+v", got.Telemetry, want)
+	for count, want := range map[int]string{1: one + records, 2: one + two + records} {
+		text, err := Render(box, targets[:count])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasSuffix(text, want) {
+			t.Errorf("%d targets: the rendered file does not end with:\n%s\nbut is:\n%s", count, want, text)
+		}
 	}
 }
 

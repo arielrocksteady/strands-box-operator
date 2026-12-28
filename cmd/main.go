@@ -75,7 +75,7 @@ func main() {
 	flag.StringVar(&workloadMode, "workload-mode", controller.WorkloadStatefulSet,
 		"What runs each Box: statefulset, or sandbox for a Sandbox of Agent Sandbox (agents.x-k8s.io).")
 	var telemetry boxconfig.TelemetryTargets
-	telemetry.BindFlags(flag.CommandLine)
+	telemetry.BindFlags(flag.CommandLine, os.Getenv("BOX_TELEMETRY_ENDPOINT"))
 	flag.StringVar(&appArmorProfile, "apparmor-profile", controller.AppArmorUnconfined,
 		"The AppArmor profile of each Box container: Unconfined, RuntimeDefault or localhost/<name>.")
 	flag.StringVar(&runtimeImage, "runtime-image", os.Getenv("BOX_RUNTIME_IMAGE"),

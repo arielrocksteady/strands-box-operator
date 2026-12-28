@@ -276,12 +276,12 @@ off or point it elsewhere.
 | --- | --- |
 | `--telemetry-endpoint` | The address. Repeat it for more. Without it, a Box writes its records file only |
 | `--telemetry-header` | A `name=value` header sent with each request. A value can hold `{box}` and `{namespace}` |
-| `--telemetry-include` | The records that the address gets, from `deny`, `permit`, `trace`, `logs` and `metrics`. Without it, all of them |
-| `--telemetry-accepts` | The OTLP payloads that the address takes, from `traces`, `logs` and `metrics`. Without it, all of them |
+| `--telemetry-include` | Which of Box's records the address gets, from `deny`, `permit`, `trace`, `logs` and `metrics`. Without it, all of them. A list with commas, once for each address |
+| `--telemetry-accepts` | The OTLP payloads that the address takes, from `traces`, `logs` and `metrics`. Without it, all of them. A list with commas, once for each address |
 
 The last three belong to the address before them, so the order of the flags matters with more than
-one address. This example sends everything to a dashboard, and only the decisions to a collector
-that takes logs:
+one address. This example sends everything to a dashboard, and the decisions to a collector that takes
+logs:
 
 ```yaml
 manager:
@@ -296,8 +296,12 @@ manager:
 
 Each address is a target of its own in `box.toml`, with the kind `otlp`: `[telemetry.operator]` for
 the first one, then `[telemetry.operator-2]` and so on. Box gives each target its own queue, so a
-slow or missing address does not hold up another one. Each request comes from the agent's own pod, so
-a receiver can also tell the agents apart by the pod that has the source address.
+slow or missing address does not hold up another one.
+
+Box sends the log records and metrics that the agent itself exports to every address, also when
+`--telemetry-include` does not name them. They can hold prompts and answers. Only `--telemetry-accepts`
+leaves them out, with the whole payload: the collector above gets the agent's log records, and not its
+metrics.
 
 With an address, `box.toml` also gets `[telemetry.records]` with the kind `file`. Box replaces its
 default records file when a target is declared, so the operator declares that file again: the
